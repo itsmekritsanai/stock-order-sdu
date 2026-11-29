@@ -1,7 +1,7 @@
 import json
 import os
 
-SYSTEM_VERSION = "3.8.5"
+SYSTEM_VERSION = "3.8.6"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEPT_DOCX_PATH = os.path.join(PROJECT_ROOT, 'data', 'รายนามบุคลากร สวท.docx')
 
@@ -8751,6 +8751,12 @@ __SEARCHABLE_SELECT_CSS__
         `<option value="${c}" ${existing && existing.category === c ? 'selected' : ''}>${c}</option>`
       ).join('');
       const isMulti = existing ? Boolean(existing.is_multi_unit) : true;
+      const existingPieceIsBase64 = Boolean(existing && typeof existing.image_piece === 'string' && existing.image_piece.startsWith('data:image/'));
+      const existingBoxIsBase64 = Boolean(existing && typeof existing.image_box === 'string' && existing.image_box.startsWith('data:image/'));
+      const initPieceInputVal = existing ? (existingPieceIsBase64 ? '' : escapeHtml(existing.image_piece || '')) : '';
+      const initBoxInputVal = existing ? (existingBoxIsBase64 ? '' : escapeHtml(existing.image_box || '')) : '';
+      const piecePlaceholder = existingPieceIsBase64 ? 'มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)' : 'assets/images/...';
+      const boxPlaceholder = existingBoxIsBase64 ? 'มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)' : 'assets/images/...';
 
       Swal.fire({
         title: existing ? 'แก้ไขรายการพัสดุ' : 'เพิ่มรายการพัสดุใหม่เข้าคลัง',
@@ -8811,12 +8817,12 @@ __SEARCHABLE_SELECT_CSS__
               <div>
                 <label style="font-size: 0.8rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">รูปภาพหน่วยย่อย (อัปโหลดหรือระบุไฟล์)</label>
                 <input type="file" id="swal-item-file-piece" accept="image/*" style="font-size: 0.75rem; width: 100%; margin-bottom: 4px;">
-                <input id="swal-item-img-piece" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="assets/images/..." value="${existing ? (existing.image_piece || '') : ''}">
+                <input id="swal-item-img-piece" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="${piecePlaceholder}" value="${initPieceInputVal}">
               </div>
               <div>
                 <label style="font-size: 0.8rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">รูปภาพหน่วยใหญ่/กล่อง</label>
                 <input type="file" id="swal-item-file-box" accept="image/*" style="font-size: 0.75rem; width: 100%; margin-bottom: 4px;">
-                <input id="swal-item-img-box" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="assets/images/..." value="${existing ? (existing.image_box || '') : ''}">
+                <input id="swal-item-img-box" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="${boxPlaceholder}" value="${initBoxInputVal}">
               </div>
             </div>
           </div>
@@ -8851,8 +8857,10 @@ __SEARCHABLE_SELECT_CSS__
           const uploadedPiece = await readFileAsDataURL(document.getElementById('swal-item-file-piece'));
           const uploadedBox = await readFileAsDataURL(document.getElementById('swal-item-file-box'));
           const defaultFallbackImg = 'assets/images/แฟ้มเสนอ เล่ม.jpeg';
-          const image_piece = uploadedPiece || document.getElementById('swal-item-img-piece').value.trim() || defaultFallbackImg;
-          const rawImgBox = uploadedBox || document.getElementById('swal-item-img-box').value.trim();
+          const typedPiece = document.getElementById('swal-item-img-piece').value.trim();
+          const typedBox = document.getElementById('swal-item-img-box').value.trim();
+          const image_piece = uploadedPiece || typedPiece || (existing && existing.image_piece ? existing.image_piece : defaultFallbackImg);
+          const rawImgBox = uploadedBox || typedBox || (existing && existingBoxIsBase64 ? existing.image_box : '');
           // Avoid duplicating large inline Base64 image data into image_box when no separate box photo is provided
           const image_box = rawImgBox
             ? (rawImgBox === image_piece && image_piece.startsWith('data:image/') ? '' : rawImgBox)

@@ -28,7 +28,7 @@ try:
 except ImportError:
     from backend.excel_export import build_monthly_analytics_xlsx
 
-SYSTEM_VERSION = "3.8.5"
+SYSTEM_VERSION = "3.8.6"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA_SQL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema_postgres.sql")
 
@@ -2441,10 +2441,25 @@ def handle_save_item(payload):
                         min_alert = existing["min_alert"]
                     if "monthly_limit" not in payload and "monthlyLimit" not in payload:
                         monthly_limit = existing.get("monthly_limit") or 0
+                    existing_piece = str(existing.get("image_piece") or "")
+                    existing_box = str(existing.get("image_box") or "")
                     if "image_piece" not in payload:
-                        image_piece = existing["image_piece"]
+                        image_piece = existing_piece
+                    elif (
+                        existing_piece.startswith("data:image/")
+                        and image_piece == "assets/images/แฟ้มเสนอ เล่ม.jpeg"
+                        and existing.get("name") != "แฟ้มเสนอ"
+                    ):
+                        image_piece = existing_piece
                     if "image_box" not in payload:
-                        image_box = existing["image_box"]
+                        image_box = existing_box
+                    elif not raw_image_box:
+                        if existing_box.startswith("data:image/") and existing_box != existing_piece:
+                            image_box = existing_box
+                        elif image_piece.startswith("data:image/"):
+                            image_box = existing_box if (existing_box and existing_box != existing_piece) else ""
+                    if image_box == image_piece and image_piece.startswith("data:image/"):
+                        image_box = ""
 
                     cur.execute(
                         """

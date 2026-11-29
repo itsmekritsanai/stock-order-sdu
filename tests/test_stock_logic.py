@@ -215,7 +215,7 @@ class TestThaiFormattersAndHelpers:
         assert THAI_MONTHS[11] == "ธ.ค."
 
     def test_system_version_format(self):
-        assert SYSTEM_VERSION == "3.8.5"
+        assert SYSTEM_VERSION == "3.8.6"
 
 
 class TestPostgresSchemaAndConfiguration:
@@ -1983,6 +1983,48 @@ class TestPhase8ExtendedRequirements:
             assert params[-2] == fake_b64
             assert params[-1] == ""
 
+        # 1b. Updating an existing item that has a Base64 image in DB must not overwrite it with compacted fallback default
+        mock_conn_upd = MagicMock()
+        mock_cur_upd = MagicMock()
+        mock_cur_upd.fetchone.return_value = {
+            "id": 122,
+            "name": "ซองกันกระแทก 270´327",
+            "category": "ซองเอกสาร",
+            "is_multi_unit": 1,
+            "unit_box_name": "ห่อ",
+            "unit_piece_name": "ซอง",
+            "pieces_per_box": 80,
+            "on_hand_pieces": 2400,
+            "min_alert": 20,
+            "monthly_limit": 0,
+            "image_piece": fake_b64,
+            "image_box": "",
+        }
+        mock_conn_upd.cursor.return_value.__enter__.return_value = mock_cur_upd
+        with patch("server.get_db_connection", return_value=mock_conn_upd):
+            res_upd = server.handle_save_item({
+                "id": 122,
+                "name": "ซองกันกระแทก 270´327 (ปรับปรุง)",
+                "category": "ซองเอกสาร",
+                "is_multi_unit": True,
+                "unit_box_name": "ห่อ",
+                "unit_piece_name": "ซอง",
+                "pieces_per_box": 80,
+                "on_hand_pieces": 2400,
+                "min_alert": 50,
+                "monthly_limit": 0,
+                "image_piece": "assets/images/แฟ้มเสนอ เล่ม.jpeg",
+                "image_box": "",
+            })
+            assert res_upd["status"] == "success"
+            upd_call = next(
+                c for c in mock_cur_upd.execute.call_args_list
+                if c.args and "UPDATE inventory_items" in str(c.args[0])
+            )
+            upd_params = upd_call.args[1]
+            assert upd_params[-3] == fake_b64
+            assert upd_params[-2] == ""
+
         # 2. Both portals must use quota-safe in-memory cache + compact localStorage fallback
         for html_file in ("index.html", "staff.html"):
             with open(os.path.join(PROJECT_ROOT, html_file), "r", encoding="utf-8") as f:
@@ -1998,6 +2040,7 @@ class TestPhase8ExtendedRequirements:
         assert "document.createElement('canvas')" in stf_txt
         assert "canvas.toDataURL('image/jpeg'" in stf_txt
         assert "openItemModal save error:" in stf_txt
+        assert "มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)" in stf_txt
 
         with open(os.path.join(PROJECT_ROOT, "index.html"), "r", encoding="utf-8") as f:
             idx_txt = f.read()
