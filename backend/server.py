@@ -28,7 +28,7 @@ try:
 except ImportError:
     from backend.excel_export import build_monthly_analytics_xlsx
 
-SYSTEM_VERSION = "3.8.4"
+SYSTEM_VERSION = "3.8.5"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA_SQL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema_postgres.sql")
 
@@ -2402,7 +2402,13 @@ def handle_save_item(payload):
     min_alert = max(0, int(payload.get("min_alert") or 0))
     monthly_limit = max(0, int(payload.get("monthly_limit") or payload.get("monthlyLimit") or 0))
     image_piece = str(payload.get("image_piece") or "assets/images/แฟ้มเสนอ เล่ม.jpeg").strip()
-    image_box = str(payload.get("image_box") or image_piece).strip()
+    raw_image_box = str(payload.get("image_box") or "").strip()
+    if not raw_image_box:
+        image_box = "" if image_piece.startswith("data:image/") else image_piece
+    elif raw_image_box == image_piece and image_piece.startswith("data:image/"):
+        image_box = ""
+    else:
+        image_box = raw_image_box
     recorded_by = str(payload.get("recordedBy") or payload.get("recorded_by") or "เจ้าหน้าที่พัสดุ สวท.").strip()
 
     if not item_id and not name:

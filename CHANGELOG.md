@@ -18,6 +18,19 @@
 
 ---
 
+## [3.8.5] - 2026-11-29
+### Fixed
+- แก้ไขปัญหาเพิ่มรายการพัสดุในหน้าเจ้าหน้าที่ (`staff.html`) ได้ประมาณ 21 รายการแล้วรายการที่ 22 ไม่ขึ้นในตาราง เนื่องจาก `localStorage` เต็มลิมิต 5 MB (`QuotaExceededError`) จากการเก็บรูปภาพ Base64 ขนาดเต็มและคัดลอกซ้ำลงทั้ง `image_piece` และ `image_box`:
+  - เพิ่มชั้นแคชในหน่วยความจำ (In-Memory Cache) และตัวจัดการ `safeSetLocalStorage` + `compactItemsForStorage` / `compactReqsForStorage` ในทั้ง `staff.html` และ `index.html` เพื่อป้องกัน `QuotaExceededError` ไม่ให้ขัดขวาง `renderInventoryTable()` และ `syncFromMySQLAPI()` ขณะที่ยังคงแสดงข้อมูลและรูปภาพครบถ้วนจากฐานข้อมูล PostgreSQL
+  - เพิ่มการย่อขนาดและบีบอัดรูปภาพอัตโนมัติด้วย HTML5 `<canvas>` (สูงสุด 640px, JPEG 0.78) ใน `readFileAsDataURL()` เพื่อลดขนาดไฟล์ก่อนบันทึก
+  - ยกเลิกการคัดลอกข้อมูลรูป Base64 ซ้ำจาก `image_piece` ไปเก็บใน `image_box` ทั้งในฝั่งหน้าบ้าน (`openItemModal`) และหลังบ้าน (`handle_save_item` ใน `backend/server.py`) พร้อม fallback อัตโนมัติใน `renderCatalog()`
+  - เพิ่มการจัดการข้อความแจ้งเตือนเมื่อเกิด HTTP 413 หรือข้อผิดพลาดใน `postToMySQLAPI()` และ `openItemModal()` ไม่ให้ข้อผิดพลาดหายไปเงียบ ๆ
+
+### Changed
+- ปรับ `docker-compose.yml` และ `.env.example` ให้รองรับตัวแปร `POSTGRES_DATA_DIR` (`${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data`) เพื่อให้เซิร์ฟเวอร์ production แยกโฟลเดอร์ข้อมูล PostgreSQL ไว้นอกโฟลเดอร์ Git ได้อย่างปลอดภัยขณะยังคงค่าเริ่มต้นเดิม `./postgres-data` โดยไม่กระทบข้อมูลปัจจุบัน
+
+---
+
 ## [3.8.4] - 2026-11-27
 ### Changed
 - เปลี่ยนชื่อระบบทั้งหมดของโครงการเป็น **"ระบบจัดการวัสดุสำนักงานออนไลน์"** ครอบคลุมทั้งตัวสร้างพอร์ทัล SSOT (`scripts/generate_separated_portals.py`), หน้าเว็บพอร์ทัลทั้งหมด (`portal.html`, `index.html`, `staff.html`, `404.html`), PWA Manifest (`manifest.json`), เซิร์ฟเวอร์และสคริปต์ฐานข้อมูล (`backend/server.py`, `backend/init_db.py`, `backend/schema_postgres.sql`, `backend/schema.sql`, `scripts/launch.py`, `scripts/seed_from_excel.py`, `start.bat`), เอกสารโครงการและคู่มือเทคนิคทั้งหมด (`README.md`, `PROJECT_CONTEXT.md`, `INSTALLATION.md`, `TASKS.md`, `AGENTS.md`, `.cursorrules`, `.env.example`, `backend/README.md`, `docs/*`, `.agents/skills/stock-order-rules/*`), และชุดทดสอบอัตโนมัติ (`tests/test_stock_logic.py`) โดยไม่มีชื่อระบบเก่าตกค้าง

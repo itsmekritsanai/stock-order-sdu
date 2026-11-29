@@ -215,7 +215,7 @@ class TestThaiFormattersAndHelpers:
         assert THAI_MONTHS[11] == "ธ.ค."
 
     def test_system_version_format(self):
-        assert SYSTEM_VERSION == "3.8.4"
+        assert SYSTEM_VERSION == "3.8.5"
 
 
 class TestPostgresSchemaAndConfiguration:
@@ -246,7 +246,7 @@ class TestPostgresSchemaAndConfiguration:
 
         assert "postgres:17-alpine" in content
         assert "sdu_stock_app" in content
-        assert "./postgres-data:/var/lib/postgresql/data" in content
+        assert "${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data" in content
         assert "5433:5432" in content or "DB_PORT" in content
 
     def test_no_legacy_db_gui_files_present(self):
@@ -1695,7 +1695,7 @@ class TestPhase8ExtendedRequirements:
 
         with open(os.path.join(PROJECT_ROOT, "docker-compose.yml"), "r", encoding="utf-8") as f:
             dc_txt = f.read()
-        assert "./postgres-data:/var/lib/postgresql/data" in dc_txt
+        assert "${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data" in dc_txt
         assert "127.0.0.1" in dc_txt
         assert "AUTH_BYPASS" in dc_txt
 
@@ -1946,6 +1946,62 @@ class TestPhase8ExtendedRequirements:
             assert new_system_name in txt, f"{fname} missing unified system name '{new_system_name}'"
             for old_name in legacy_names:
                 assert old_name not in txt, f"{fname} still contains legacy system name '{old_name}'"
+
+    def test_quota_safe_storage_and_image_dedup_v385(self):
+        """Verify localStorage QuotaExceededError immunity, Canvas image compression, and Base64 image_box deduplication (v3.8.5)."""
+        import server
+
+        # 1. Backend handle_save_item must not duplicate inline Base64 image_piece into image_box
+        fake_b64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+        mock_conn = MagicMock()
+        mock_cur = MagicMock()
+        mock_cur.fetchone.return_value = {"id": 122}
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+        with patch("server.get_db_connection", return_value=mock_conn):
+            res_dup = server.handle_save_item({
+                "id": None,
+                "name": "ซองกันกระแทก 270´327",
+                "category": "ซองเอกสาร",
+                "is_multi_unit": True,
+                "unit_box_name": "ห่อ",
+                "unit_piece_name": "ซอง",
+                "pieces_per_box": 80,
+                "on_hand_pieces": 2400,
+                "min_alert": 20,
+                "monthly_limit": 0,
+                "image_piece": fake_b64,
+                "image_box": fake_b64,
+            })
+            assert res_dup["status"] == "success"
+            assert res_dup["id"] == 122
+            insert_call = next(
+                c for c in mock_cur.execute.call_args_list
+                if c.args and "INSERT INTO inventory_items" in str(c.args[0])
+            )
+            params = insert_call.args[1]
+            # image_piece kept, duplicate Base64 image_box cleared to ""
+            assert params[-2] == fake_b64
+            assert params[-1] == ""
+
+        # 2. Both portals must use quota-safe in-memory cache + compact localStorage fallback
+        for html_file in ("index.html", "staff.html"):
+            with open(os.path.join(PROJECT_ROOT, html_file), "r", encoding="utf-8") as f:
+                html_txt = f.read()
+            assert "function safeSetLocalStorage(" in html_txt, f"{html_file} missing safeSetLocalStorage"
+            assert "function compactItemsForStorage(" in html_txt, f"{html_file} missing compactItemsForStorage"
+            assert "let _itemsMemoryCache = null;" in html_txt, f"{html_file} missing _itemsMemoryCache"
+            assert "res.status === 413" in html_txt, f"{html_file} missing HTTP 413 handling"
+
+        # 3. Staff portal compresses uploaded images via Canvas & Requester portal falls back cleanly when image_box is empty
+        with open(os.path.join(PROJECT_ROOT, "staff.html"), "r", encoding="utf-8") as f:
+            stf_txt = f.read()
+        assert "document.createElement('canvas')" in stf_txt
+        assert "canvas.toDataURL('image/jpeg'" in stf_txt
+        assert "openItemModal save error:" in stf_txt
+
+        with open(os.path.join(PROJECT_ROOT, "index.html"), "r", encoding="utf-8") as f:
+            idx_txt = f.read()
+        assert "(item.current_img_mode === 'box' && item.image_box) ? item.image_box : (item.image_piece" in idx_txt
 
 
 
