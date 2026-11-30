@@ -1939,7 +1939,7 @@ __SEARCHABLE_SELECT_CSS__
   <!-- Scripts -->
   <script>
     const APP_VERSION = '__SYSTEM_VERSION__';
-    const MYSQL_API_URL = '/api';
+    const MYSQL_API_URL = __MYSQL_API_URL__;
     const AUTH_BYPASS = __AUTH_BYPASS__;
     const defaultDepts = __DEFAULT_DEPTS__;
     const defaultUsers = __DEFAULT_USERS__;
@@ -4055,6 +4055,7 @@ __SEARCHABLE_SELECT_JS__
 requester_html = (
     requester_template
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
+    .replace('__MYSQL_API_URL__', json.dumps(MYSQL_API_URL))
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
     .replace('__DYNAMIC_MONTH_JS__', DYNAMIC_MONTH_JS)
@@ -5245,7 +5246,7 @@ __SEARCHABLE_SELECT_CSS__
   <!-- Scripts -->
   <script>
     const APP_VERSION = '__SYSTEM_VERSION__';
-    const MYSQL_API_URL = '/api';
+    const MYSQL_API_URL = __MYSQL_API_URL__;
     const AUTH_BYPASS = __AUTH_BYPASS__;
     const vIcons = {
       box: `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`,
@@ -9997,6 +9998,7 @@ __SEARCHABLE_SELECT_JS__
 staff_html = (
     staff_template
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
+    .replace('__MYSQL_API_URL__', json.dumps(MYSQL_API_URL))
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
     .replace('__DYNAMIC_MONTH_JS__', DYNAMIC_MONTH_JS)

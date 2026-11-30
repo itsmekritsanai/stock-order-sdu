@@ -26,6 +26,9 @@
 ---
 
 ## [3.8.5] - 2026-11-29
+### Security
+- Remove destructive table drops and plaintext demo account/data seeds from setup schemas.
+
 ### Fixed
 - แก้ไขปัญหาเพิ่มรายการพัสดุในหน้าเจ้าหน้าที่ (`staff.html`) ได้ประมาณ 21 รายการแล้วรายการที่ 22 ไม่ขึ้นในตาราง เนื่องจาก `localStorage` เต็มลิมิต 5 MB (`QuotaExceededError`) จากการเก็บรูปภาพ Base64 ขนาดเต็มและคัดลอกซ้ำลงทั้ง `image_piece` และ `image_box`:
   - เพิ่มชั้นแคชในหน่วยความจำ (In-Memory Cache) และตัวจัดการ `safeSetLocalStorage` + `compactItemsForStorage` / `compactReqsForStorage` ในทั้ง `staff.html` และ `index.html` เพื่อป้องกัน `QuotaExceededError` ไม่ให้ขัดขวาง `renderInventoryTable()` และ `syncFromMySQLAPI()` ขณะที่ยังคงแสดงข้อมูลและรูปภาพครบถ้วนจากฐานข้อมูล PostgreSQL
@@ -34,6 +37,7 @@
   - เพิ่มการจัดการข้อความแจ้งเตือนเมื่อเกิด HTTP 413 หรือข้อผิดพลาดใน `postToMySQLAPI()` และ `openItemModal()` ไม่ให้ข้อผิดพลาดหายไปเงียบ ๆ
 
 ### Changed
+- Gate sample department and requisition inserts behind opt-in SEED_DEMO_DATA; production default is off.
 - ปรับ `docker-compose.yml` และ `.env.example` ให้รองรับตัวแปร `POSTGRES_DATA_DIR` (`${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data`) เพื่อให้เซิร์ฟเวอร์ production แยกโฟลเดอร์ข้อมูล PostgreSQL ไว้นอกโฟลเดอร์ Git ได้อย่างปลอดภัยขณะยังคงค่าเริ่มต้นเดิม `./postgres-data` โดยไม่กระทบข้อมูลปัจจุบัน
 
 ---
