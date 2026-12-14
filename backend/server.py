@@ -124,6 +124,7 @@ def ensure_database_schema(conn=None):
             return
 
     try:
+        seed_demo_data = CONFIG.get("SEED_DEMO_DATA", "false").strip().lower() in {"1", "true", "yes"}
         with conn.cursor() as cur:
             if IS_POSTGRES:
                 cur.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'role' LIMIT 1;")
@@ -150,12 +151,13 @@ def ensure_database_schema(conn=None):
                 cur.execute("ALTER TABLE stock_transactions ADD COLUMN IF NOT EXISTS total_cost DECIMAL(12, 2) NOT NULL DEFAULT 0.00;")
                 cur.execute("ALTER TABLE requisitions DROP CONSTRAINT IF EXISTS requisitions_status_check;")
                 cur.execute("ALTER TABLE requisitions ADD CONSTRAINT requisitions_status_check CHECK (status IN ('PENDING', 'VERIFIED', 'APPROVED', 'COMPLETED', 'REJECTED'));")
-                cur.execute("SELECT 1 FROM departments WHERE full_label = 'กลุ่มงานเคาน์เตอร์บริการ' LIMIT 1;")
-                if not cur.fetchone():
-                    cur.execute("""
-                        INSERT INTO departments (category, name, parent_name, full_label)
-                        VALUES ('สำนักส่งเสริมวิชาการและงานทะเบียน (สวท.)', 'กลุ่มงานเคาน์เตอร์บริการ', 'สำนักส่งเสริมวิชาการและงานทะเบียน (สวท.)', 'กลุ่มงานเคาน์เตอร์บริการ');
-                    """)
+                if seed_demo_data:
+                    cur.execute("SELECT 1 FROM departments WHERE full_label = 'กลุ่มงานเคาน์เตอร์บริการ' LIMIT 1;")
+                    if not cur.fetchone():
+                        cur.execute("""
+                            INSERT INTO departments (category, name, parent_name, full_label)
+                            VALUES ('สำนักส่งเสริมวิชาการและงานทะเบียน (สวท.)', 'กลุ่มงานเคาน์เตอร์บริการ', 'สำนักส่งเสริมวิชาการและงานทะเบียน (สวท.)', 'กลุ่มงานเคาน์เตอร์บริการ');
+                        """)
                 cur.execute("SELECT id, password FROM users WHERE password IS NOT NULL AND password <> '' AND password NOT LIKE 'pbkdf2_sha256$%';")
                 plain_rows = cur.fetchall()
                 if isinstance(plain_rows, list):
@@ -164,27 +166,28 @@ def ensure_database_schema(conn=None):
                         raw_pw = prow["password"] if isinstance(prow, dict) else prow[1]
                         if raw_pw and not str(raw_pw).startswith("pbkdf2_sha256$"):
                             cur.execute("UPDATE users SET password = %s WHERE id = %s;", (hash_password(str(raw_pw)), uid))
-                cur.execute("""
-                    INSERT INTO requisitions (id, date, requester, dept, phone, purpose, status, signature, reject_reason, completed_at, completed_date, rejected_at, rejected_date, created_at, updated_at)
-                    VALUES ('REQ-256910-0001', '1 ต.ค. 2569 09:30 น.', 'อาจารย์ผู้แทน โรงเรียนการเรือน', 'โรงเรียนการเรือน', '', 'ใช้สำหรับการจัดการเรียนการสอนและการสอบปฏิบัติการ ประจำภาคการศึกษา 1/2569', 'COMPLETED', 'ผู้รับพัสดุ: อ.ผู้แทน โรงเรียนการเรือน', '', '2026-10-01 03:00:00', '1 ต.ค. 2569 10:00 น.', NULL, '', '2026-10-01 02:30:00', '2026-10-01 03:00:00')
-                    ON CONFLICT (id) DO NOTHING;
-                """)
-                cur.execute("SELECT 1 FROM requisition_items WHERE requisition_id = 'REQ-256910-0001' LIMIT 1;")
-                if not cur.fetchone():
+                if seed_demo_data:
                     cur.execute("""
-                        INSERT INTO requisition_items (requisition_id, item_id, name, qty_boxes, qty_pieces, total_pieces, unit_box, unit_piece, approved_pieces, pieces_per_box_snapshot)
-                        VALUES 
-                          ('REQ-256910-0001', 3, 'กระดาษคำตอบ (กล่องละ 2000 ใบ 1 กล่องมี 4 ห่อ ห่อละ 500 ใบ)', 0, 500, 500, 'กล่อง', 'ใบ', 500, 2000),
-                          ('REQ-256910-0001', 7, 'กระดาษลายเส้น (ห่อละ 500 แผ่น)', 1, 0, 500, 'ห่อ', 'แผ่น', 500, 500);
+                        INSERT INTO requisitions (id, date, requester, dept, phone, purpose, status, signature, reject_reason, completed_at, completed_date, rejected_at, rejected_date, created_at, updated_at)
+                        VALUES ('REQ-256910-0001', '1 ต.ค. 2569 09:30 น.', 'อาจารย์ผู้แทน โรงเรียนการเรือน', 'โรงเรียนการเรือน', '', 'ใช้สำหรับการจัดการเรียนการสอนและการสอบปฏิบัติการ ประจำภาคการศึกษา 1/2569', 'COMPLETED', 'ผู้รับพัสดุ: อ.ผู้แทน โรงเรียนการเรือน', '', '2026-10-01 03:00:00', '1 ต.ค. 2569 10:00 น.', NULL, '', '2026-10-01 02:30:00', '2026-10-01 03:00:00')
+                        ON CONFLICT (id) DO NOTHING;
                     """)
-                else:
-                    cur.execute("""
-                        DELETE FROM requisition_items
-                        WHERE requisition_id = 'REQ-256910-0001'
-                          AND id NOT IN (
-                            SELECT MIN(id) FROM requisition_items WHERE requisition_id = 'REQ-256910-0001' GROUP BY item_id
-                          );
-                    """)
+                    cur.execute("SELECT 1 FROM requisition_items WHERE requisition_id = 'REQ-256910-0001' LIMIT 1;")
+                    if not cur.fetchone():
+                        cur.execute("""
+                            INSERT INTO requisition_items (requisition_id, item_id, name, qty_boxes, qty_pieces, total_pieces, unit_box, unit_piece, approved_pieces, pieces_per_box_snapshot)
+                            VALUES
+                              ('REQ-256910-0001', 3, 'กระดาษคำตอบ (กล่องละ 2000 ใบ 1 กล่องมี 4 ห่อ ห่อละ 500 ใบ)', 0, 500, 500, 'กล่อง', 'ใบ', 500, 2000),
+                              ('REQ-256910-0001', 7, 'กระดาษลายเส้น (ห่อละ 500 แผ่น)', 1, 0, 500, 'ห่อ', 'แผ่น', 500, 500);
+                        """)
+                    else:
+                        cur.execute("""
+                            DELETE FROM requisition_items
+                            WHERE requisition_id = 'REQ-256910-0001'
+                              AND id NOT IN (
+                                SELECT MIN(id) FROM requisition_items WHERE requisition_id = 'REQ-256910-0001' GROUP BY item_id
+                              );
+                        """)
                 cur.execute("SELECT setval(pg_get_serial_sequence('users', 'id'), COALESCE(MAX(id), 1)) FROM users;")
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS quota_rules (
@@ -2462,7 +2465,13 @@ def handle_save_item(payload):
     min_alert = max(0, int(payload.get("min_alert") or 0))
     monthly_limit = max(0, int(payload.get("monthly_limit") or payload.get("monthlyLimit") or 0))
     image_piece = str(payload.get("image_piece") or "assets/images/แฟ้มเสนอ เล่ม.jpeg").strip()
-    image_box = str(payload.get("image_box") or image_piece).strip()
+    raw_image_box = str(payload.get("image_box") or "").strip()
+    if not raw_image_box:
+        image_box = "" if image_piece.startswith("data:image/") else image_piece
+    elif raw_image_box == image_piece and image_piece.startswith("data:image/"):
+        image_box = ""
+    else:
+        image_box = raw_image_box
     recorded_by = str(payload.get("recordedBy") or payload.get("recorded_by") or "เจ้าหน้าที่พัสดุ สวท.").strip()
 
     if not item_id and not name:
@@ -2495,10 +2504,25 @@ def handle_save_item(payload):
                         min_alert = existing["min_alert"]
                     if "monthly_limit" not in payload and "monthlyLimit" not in payload:
                         monthly_limit = existing.get("monthly_limit") or 0
+                    existing_piece = str(existing.get("image_piece") or "")
+                    existing_box = str(existing.get("image_box") or "")
                     if "image_piece" not in payload:
-                        image_piece = existing["image_piece"]
+                        image_piece = existing_piece
+                    elif (
+                        existing_piece.startswith("data:image/")
+                        and image_piece == "assets/images/แฟ้มเสนอ เล่ม.jpeg"
+                        and existing.get("name") != "แฟ้มเสนอ"
+                    ):
+                        image_piece = existing_piece
                     if "image_box" not in payload:
-                        image_box = existing["image_box"]
+                        image_box = existing_box
+                    elif not raw_image_box:
+                        if existing_box.startswith("data:image/") and existing_box != existing_piece:
+                            image_box = existing_box
+                        elif image_piece.startswith("data:image/"):
+                            image_box = existing_box if (existing_box and existing_box != existing_piece) else ""
+                    if image_box == image_piece and image_piece.startswith("data:image/"):
+                        image_box = ""
 
                     cur.execute(
                         """

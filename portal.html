@@ -971,6 +971,8 @@
   </footer>
 
   <script>
+    const MYSQL_API_URL = "/e-inventory/api";
+
     function openDualTabs() {
       window.open('index.html', '_blank');
       window.open('staff.html', '_blank');
@@ -981,7 +983,7 @@
       const text = document.getElementById('liveHealthText');
       if (!badge || !text) return;
       try {
-        const res = await fetch('/api?action=health', { cache: 'no-store' });
+        const res = await fetch(MYSQL_API_URL + '?action=health', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (data && data.healthy) {

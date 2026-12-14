@@ -1974,7 +1974,7 @@ __SEARCHABLE_SELECT_CSS__
   <!-- Scripts -->
   <script>
     const APP_VERSION = '__SYSTEM_VERSION__';
-    const MYSQL_API_URL = '/api';
+    const MYSQL_API_URL = __MYSQL_API_URL__;
     const AUTH_BYPASS = __AUTH_BYPASS__;
     const defaultDepts = __DEFAULT_DEPTS__;
     const defaultUsers = __DEFAULT_USERS__;
@@ -2001,57 +2001,108 @@ __SEARCHABLE_SELECT_CSS__
       x: `<svg class="svg-icon" viewBox="0 0 24 24"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>`
     };
 
-    // SHARED LOCAL STORAGE DB INITIALIZATION
+    // SHARED LOCAL STORAGE DB INITIALIZATION (Quota-Safe with In-Memory Cache)
     const DB_ITEMS_KEY = 'inventory_items';
     const DB_REQS_KEY = 'inventory_requisitions';
     const DB_USERS_KEY = 'inventory_users';
     const DB_DEPTS_KEY = 'inventory_departments';
     const DB_QUOTAS_KEY = 'inventory_quotas';
 
+    let _itemsMemoryCache = null;
+    let _reqsMemoryCache = null;
+    let _usersMemoryCache = null;
+    let _deptsMemoryCache = null;
+    let _quotasMemoryCache = null;
+
+    function safeSetLocalStorage(key, valueStr) {
+      try {
+        localStorage.setItem(key, valueStr);
+        return true;
+      } catch (e) {
+        console.warn('localStorage write skipped (quota/storage limit) for key:', key, e);
+        return false;
+      }
+    }
+
+    function compactItemsForStorage(items) {
+      return (Array.isArray(items) ? items : []).map(it => {
+        const clone = { ...it };
+        if (typeof clone.image_piece === 'string' && clone.image_piece.startsWith('data:image/') && clone.image_piece.length > 2048) {
+          clone.image_piece = 'assets/images/แฟ้มเสนอ เล่ม.jpeg';
+        }
+        if (typeof clone.image_box === 'string' && clone.image_box.startsWith('data:image/') && clone.image_box.length > 2048) {
+          clone.image_box = '';
+        }
+        return clone;
+      });
+    }
+
+    function compactReqsForStorage(reqs) {
+      return (Array.isArray(reqs) ? reqs : []).map(r => {
+        const clone = { ...r };
+        if (typeof clone.signature === 'string' && clone.signature.startsWith('data:image/') && clone.signature.length > 2048) {
+          clone.signature = '';
+        }
+        return clone;
+      });
+    }
+
     function getQuotasDB() {
+      if (Array.isArray(_quotasMemoryCache)) return _quotasMemoryCache.slice();
       try {
         const raw = localStorage.getItem(DB_QUOTAS_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
+        _quotasMemoryCache = Array.isArray(parsed) ? parsed : [];
+        return _quotasMemoryCache.slice();
       } catch (e) {
+        _quotasMemoryCache = [];
         return [];
       }
     }
     function saveQuotasDB(list) {
-      localStorage.setItem(DB_QUOTAS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+      _quotasMemoryCache = Array.isArray(list) ? list.slice() : [];
+      safeSetLocalStorage(DB_QUOTAS_KEY, JSON.stringify(_quotasMemoryCache));
     }
 
     const defaultItems = __DEFAULT_ITEMS__;
     const defaultReqs = __DEFAULT_REQS__;
 
     function getDeptsDB() {
+      if (Array.isArray(_deptsMemoryCache)) return _deptsMemoryCache.slice();
       const data = localStorage.getItem(DB_DEPTS_KEY);
       if (!data) {
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
         if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].category && parsed[0].category.includes('สวท')) {
-          return parsed;
+          _deptsMemoryCache = parsed;
+          return _deptsMemoryCache.slice();
         }
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       }
     }
 
     function saveDeptsDB(depts) {
-      localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(depts));
+      _deptsMemoryCache = Array.isArray(depts) ? depts.slice() : [];
+      safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
     }
 
     function getUsersDB() {
+      if (Array.isArray(_usersMemoryCache)) return _usersMemoryCache.slice();
       const data = localStorage.getItem(DB_USERS_KEY);
       if (!data) {
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -2063,28 +2114,35 @@ __SEARCHABLE_SELECT_CSS__
               ...JSON.parse(JSON.stringify(defaultUsers)),
               ...customAdded.map((u, idx) => ({ ...u, id: defaultUsers.length + idx + 1 }))
             ];
-            localStorage.setItem(DB_USERS_KEY, JSON.stringify(migrated));
-            return migrated;
+            _usersMemoryCache = migrated;
+            safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(migrated));
+            return migrated.slice();
           }
-          return parsed;
+          _usersMemoryCache = parsed;
+          return parsed.slice();
         }
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       }
     }
 
     function saveUsersDB(users) {
-      localStorage.setItem(DB_USERS_KEY, JSON.stringify(users));
+      _usersMemoryCache = Array.isArray(users) ? users.slice() : [];
+      safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
     }
 
     function getItemsDB() {
+      if (Array.isArray(_itemsMemoryCache)) return _itemsMemoryCache.slice();
       const data = localStorage.getItem(DB_ITEMS_KEY);
       if (!data) {
-        localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(defaultItems));
-        return JSON.parse(JSON.stringify(defaultItems));
+        _itemsMemoryCache = JSON.parse(JSON.stringify(defaultItems));
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache));
+        return _itemsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -2099,13 +2157,16 @@ __SEARCHABLE_SELECT_CSS__
             }
             return ex;
           });
-          if (needsSave) localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(upgraded));
-          return upgraded;
+          _itemsMemoryCache = upgraded;
+          if (needsSave) saveItemsDB(upgraded);
+          return upgraded.slice();
         }
-        return parsed;
+        _itemsMemoryCache = Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(defaultItems));
+        return _itemsMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(defaultItems));
-        return JSON.parse(JSON.stringify(defaultItems));
+        _itemsMemoryCache = JSON.parse(JSON.stringify(defaultItems));
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache));
+        return _itemsMemoryCache.slice();
       }
     }
 
@@ -2201,7 +2262,25 @@ __SEARCHABLE_SELECT_CSS__
           }
           return { status: 'error', code: 'UNAUTHORIZED', message: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง' };
         }
-        return await res.json();
+        if (res.status === 413) {
+          return {
+            status: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'ขนาดไฟล์รูปภาพหรือข้อมูลใหญ่เกินขีดจำกัดของเซิร์ฟเวอร์ (HTTP 413) กรุณาลดขนาดรูปภาพแล้วลองใหม่'
+          };
+        }
+        try {
+          return await res.json();
+        } catch (parseErr) {
+          if (!res.ok) {
+            return {
+              status: 'error',
+              code: 'HTTP_' + res.status,
+              message: `เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ${res.status}) กรุณาลองใหม่อีกครั้ง`
+            };
+          }
+          return null;
+        }
       } catch (err) {
         console.warn('API unreachable, saved to localStorage fallback:', err);
         return null;
@@ -2209,14 +2288,20 @@ __SEARCHABLE_SELECT_CSS__
     }
 
     function saveItemsDB(items) {
-      localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(items));
+      _itemsMemoryCache = Array.isArray(items) ? items.slice() : [];
+      if (!safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache))) {
+        try { localStorage.removeItem(DB_ITEMS_KEY); } catch (e) {}
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(compactItemsForStorage(_itemsMemoryCache)));
+      }
     }
 
     function getReqsDB() {
+      if (Array.isArray(_reqsMemoryCache)) return _reqsMemoryCache.slice();
       const data = localStorage.getItem(DB_REQS_KEY);
       if (!data) {
-        localStorage.setItem(DB_REQS_KEY, JSON.stringify(defaultReqs));
-        return defaultReqs;
+        _reqsMemoryCache = JSON.parse(JSON.stringify(defaultReqs));
+        safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(_reqsMemoryCache));
+        return _reqsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -2231,17 +2316,24 @@ __SEARCHABLE_SELECT_CSS__
             }
             return r;
           });
-          if (needsSave) localStorage.setItem(DB_REQS_KEY, JSON.stringify(updated));
-          return updated;
+          _reqsMemoryCache = updated;
+          if (needsSave) saveReqsDB(updated);
+          return updated.slice();
         }
-        return parsed;
+        _reqsMemoryCache = Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(defaultReqs));
+        return _reqsMemoryCache.slice();
       } catch (e) {
-        return defaultReqs;
+        _reqsMemoryCache = JSON.parse(JSON.stringify(defaultReqs));
+        return _reqsMemoryCache.slice();
       }
     }
 
     function saveReqsDB(reqs) {
-      localStorage.setItem(DB_REQS_KEY, JSON.stringify(reqs));
+      _reqsMemoryCache = Array.isArray(reqs) ? reqs.slice() : [];
+      if (!safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(_reqsMemoryCache))) {
+        try { localStorage.removeItem(DB_REQS_KEY); } catch (e) {}
+        safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(compactReqsForStorage(_reqsMemoryCache)));
+      }
     }
 
     let cart = [];
@@ -2598,7 +2690,7 @@ __SEARCHABLE_SELECT_CSS__
         const minAlert = (item.min_alert !== undefined && item.min_alert !== null) ? Number(item.min_alert) : 10;
         const isLow = availablePieces <= minAlert;
         const stockStr = formatStockDisplay(availablePieces, item.pieces_per_box, item.unit_box_name, item.unit_piece_name, item.is_multi_unit);
-        const imgSrc = item.current_img_mode === 'box' ? item.image_box : item.image_piece;
+        const imgSrc = (item.current_img_mode === 'box' && item.image_box) ? item.image_box : (item.image_piece || 'assets/images/แฟ้มเสนอ เล่ม.jpeg');
 
         const safeName = escapeHtml(item.name);
         const safeBoxName = escapeHtml(item.unit_box_name);
@@ -3937,6 +4029,11 @@ __SEARCHABLE_SELECT_JS__
 
     // Real-time synchronization across tabs/windows
     window.addEventListener('storage', (e) => {
+      if (e.key === DB_ITEMS_KEY) _itemsMemoryCache = null;
+      if (e.key === DB_REQS_KEY) _reqsMemoryCache = null;
+      if (e.key === DB_QUOTAS_KEY) _quotasMemoryCache = null;
+      if (e.key === DB_USERS_KEY) _usersMemoryCache = null;
+      if (e.key === DB_DEPTS_KEY) _deptsMemoryCache = null;
       if (e.key === DB_REQS_KEY || e.key === DB_ITEMS_KEY || e.key === DB_QUOTAS_KEY) {
         refreshAllMonthDropdowns();
         updateMyReqsBadge();
@@ -3967,6 +4064,7 @@ __SEARCHABLE_SELECT_JS__
 requester_html = (
     requester_template
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
+    .replace('__MYSQL_API_URL__', json.dumps(MYSQL_API_URL))
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
     .replace('__SHARED_PORTAL_JS_HELPERS__', SHARED_PORTAL_JS_HELPERS)
@@ -5135,7 +5233,7 @@ __SEARCHABLE_SELECT_CSS__
   <!-- Scripts -->
   <script>
     const APP_VERSION = '__SYSTEM_VERSION__';
-    const MYSQL_API_URL = '/api';
+    const MYSQL_API_URL = __MYSQL_API_URL__;
     const AUTH_BYPASS = __AUTH_BYPASS__;
     const vIcons = {
       box: `<svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`,
@@ -5168,17 +5266,61 @@ __SEARCHABLE_SELECT_CSS__
     const DB_DEPTS_KEY = 'inventory_departments';
     const DB_QUOTAS_KEY = 'inventory_quotas';
 
+    let _itemsMemoryCache = null;
+    let _reqsMemoryCache = null;
+    let _usersMemoryCache = null;
+    let _deptsMemoryCache = null;
+    let _quotasMemoryCache = null;
+    let _txMemoryCache = null;
+
+    function safeSetLocalStorage(key, valueStr) {
+      try {
+        localStorage.setItem(key, valueStr);
+        return true;
+      } catch (e) {
+        console.warn('localStorage write skipped (quota/storage limit) for key:', key, e);
+        return false;
+      }
+    }
+
+    function compactItemsForStorage(items) {
+      return (Array.isArray(items) ? items : []).map(it => {
+        const clone = { ...it };
+        if (typeof clone.image_piece === 'string' && clone.image_piece.startsWith('data:image/') && clone.image_piece.length > 2048) {
+          clone.image_piece = 'assets/images/แฟ้มเสนอ เล่ม.jpeg';
+        }
+        if (typeof clone.image_box === 'string' && clone.image_box.startsWith('data:image/') && clone.image_box.length > 2048) {
+          clone.image_box = '';
+        }
+        return clone;
+      });
+    }
+
+    function compactReqsForStorage(reqs) {
+      return (Array.isArray(reqs) ? reqs : []).map(r => {
+        const clone = { ...r };
+        if (typeof clone.signature === 'string' && clone.signature.startsWith('data:image/') && clone.signature.length > 2048) {
+          clone.signature = '';
+        }
+        return clone;
+      });
+    }
+
     function getQuotasDB() {
+      if (Array.isArray(_quotasMemoryCache)) return _quotasMemoryCache.slice();
       try {
         const raw = localStorage.getItem(DB_QUOTAS_KEY);
         const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
+        _quotasMemoryCache = Array.isArray(parsed) ? parsed : [];
+        return _quotasMemoryCache.slice();
       } catch (e) {
+        _quotasMemoryCache = [];
         return [];
       }
     }
     function saveQuotasDB(list) {
-      localStorage.setItem(DB_QUOTAS_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+      _quotasMemoryCache = Array.isArray(list) ? list.slice() : [];
+      safeSetLocalStorage(DB_QUOTAS_KEY, JSON.stringify(_quotasMemoryCache));
     }
 
     const defaultItems = __DEFAULT_ITEMS__;
@@ -5187,30 +5329,40 @@ __SEARCHABLE_SELECT_CSS__
     const defaultUsers = __DEFAULT_USERS__;
 
     function getDeptsDB() {
+      if (Array.isArray(_deptsMemoryCache)) return _deptsMemoryCache.slice();
       const data = localStorage.getItem(DB_DEPTS_KEY);
       if (!data) {
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
         if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].category && parsed[0].category.includes('สวท')) {
-          return parsed;
+          _deptsMemoryCache = parsed;
+          return _deptsMemoryCache.slice();
         }
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(defaultDepts));
-        return JSON.parse(JSON.stringify(defaultDepts));
+        _deptsMemoryCache = JSON.parse(JSON.stringify(defaultDepts));
+        safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+        return _deptsMemoryCache.slice();
       }
     }
-    function saveDeptsDB(depts) { localStorage.setItem(DB_DEPTS_KEY, JSON.stringify(depts)); }
+    function saveDeptsDB(depts) {
+      _deptsMemoryCache = Array.isArray(depts) ? depts.slice() : [];
+      safeSetLocalStorage(DB_DEPTS_KEY, JSON.stringify(_deptsMemoryCache));
+    }
 
     function getUsersDB() {
+      if (Array.isArray(_usersMemoryCache)) return _usersMemoryCache.slice();
       const data = localStorage.getItem(DB_USERS_KEY);
       if (!data) {
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -5222,25 +5374,34 @@ __SEARCHABLE_SELECT_CSS__
               ...JSON.parse(JSON.stringify(defaultUsers)),
               ...customAdded.map((u, idx) => ({ ...u, id: defaultUsers.length + idx + 1 }))
             ];
-            localStorage.setItem(DB_USERS_KEY, JSON.stringify(migrated));
-            return migrated;
+            _usersMemoryCache = migrated;
+            safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(migrated));
+            return migrated.slice();
           }
-          return parsed;
+          _usersMemoryCache = parsed;
+          return parsed.slice();
         }
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_USERS_KEY, JSON.stringify(defaultUsers));
-        return JSON.parse(JSON.stringify(defaultUsers));
+        _usersMemoryCache = JSON.parse(JSON.stringify(defaultUsers));
+        safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+        return _usersMemoryCache.slice();
       }
     }
-    function saveUsersDB(users) { localStorage.setItem(DB_USERS_KEY, JSON.stringify(users)); }
+    function saveUsersDB(users) {
+      _usersMemoryCache = Array.isArray(users) ? users.slice() : [];
+      safeSetLocalStorage(DB_USERS_KEY, JSON.stringify(_usersMemoryCache));
+    }
 
     function getItemsDB() {
+      if (Array.isArray(_itemsMemoryCache)) return _itemsMemoryCache.slice();
       const data = localStorage.getItem(DB_ITEMS_KEY);
       if (!data) {
-        localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(defaultItems));
-        return JSON.parse(JSON.stringify(defaultItems));
+        _itemsMemoryCache = JSON.parse(JSON.stringify(defaultItems));
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache));
+        return _itemsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -5255,22 +5416,33 @@ __SEARCHABLE_SELECT_CSS__
             }
             return ex;
           });
-          if (needsSave) localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(upgraded));
-          return upgraded;
+          _itemsMemoryCache = upgraded;
+          if (needsSave) saveItemsDB(upgraded);
+          return upgraded.slice();
         }
-        return parsed;
+        _itemsMemoryCache = Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(defaultItems));
+        return _itemsMemoryCache.slice();
       } catch (e) {
-        localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(defaultItems));
-        return JSON.parse(JSON.stringify(defaultItems));
+        _itemsMemoryCache = JSON.parse(JSON.stringify(defaultItems));
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache));
+        return _itemsMemoryCache.slice();
       }
     }
-    function saveItemsDB(items) { localStorage.setItem(DB_ITEMS_KEY, JSON.stringify(items)); }
+    function saveItemsDB(items) {
+      _itemsMemoryCache = Array.isArray(items) ? items.slice() : [];
+      if (!safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(_itemsMemoryCache))) {
+        try { localStorage.removeItem(DB_ITEMS_KEY); } catch (e) {}
+        safeSetLocalStorage(DB_ITEMS_KEY, JSON.stringify(compactItemsForStorage(_itemsMemoryCache)));
+      }
+    }
 
     function getReqsDB() {
+      if (Array.isArray(_reqsMemoryCache)) return _reqsMemoryCache.slice();
       const data = localStorage.getItem(DB_REQS_KEY);
       if (!data) {
-        localStorage.setItem(DB_REQS_KEY, JSON.stringify(defaultReqs));
-        return defaultReqs;
+        _reqsMemoryCache = JSON.parse(JSON.stringify(defaultReqs));
+        safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(_reqsMemoryCache));
+        return _reqsMemoryCache.slice();
       }
       try {
         const parsed = JSON.parse(data);
@@ -5285,15 +5457,24 @@ __SEARCHABLE_SELECT_CSS__
             }
             return r;
           });
-          if (needsSave) localStorage.setItem(DB_REQS_KEY, JSON.stringify(updated));
-          return updated;
+          _reqsMemoryCache = updated;
+          if (needsSave) saveReqsDB(updated);
+          return updated.slice();
         }
-        return parsed;
+        _reqsMemoryCache = Array.isArray(parsed) ? parsed : JSON.parse(JSON.stringify(defaultReqs));
+        return _reqsMemoryCache.slice();
       } catch (e) {
-        return defaultReqs;
+        _reqsMemoryCache = JSON.parse(JSON.stringify(defaultReqs));
+        return _reqsMemoryCache.slice();
       }
     }
-    function saveReqsDB(reqs) { localStorage.setItem(DB_REQS_KEY, JSON.stringify(reqs)); }
+    function saveReqsDB(reqs) {
+      _reqsMemoryCache = Array.isArray(reqs) ? reqs.slice() : [];
+      if (!safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(_reqsMemoryCache))) {
+        try { localStorage.removeItem(DB_REQS_KEY); } catch (e) {}
+        safeSetLocalStorage(DB_REQS_KEY, JSON.stringify(compactReqsForStorage(_reqsMemoryCache)));
+      }
+    }
 
     function getStaffAuthHeaders() {
       const token = sessionStorage.getItem('staff_token') || '';
@@ -5359,15 +5540,19 @@ __SEARCHABLE_SELECT_CSS__
     ];
 
     function getTransactionsDB(itemId = null) {
-      const raw = localStorage.getItem(DB_TX_KEY);
-      let list = defaultTransactions;
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
-        } catch (e) {}
-      } else {
-        localStorage.setItem(DB_TX_KEY, JSON.stringify(defaultTransactions));
+      let list = Array.isArray(_txMemoryCache) ? _txMemoryCache.slice() : null;
+      if (!list) {
+        const raw = localStorage.getItem(DB_TX_KEY);
+        list = defaultTransactions.slice();
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+          } catch (e) {}
+        } else {
+          safeSetLocalStorage(DB_TX_KEY, JSON.stringify(defaultTransactions));
+        }
+        _txMemoryCache = list.slice();
       }
       if (itemId !== null && itemId !== undefined) {
         return list.filter(t => Number(t.itemId) === Number(itemId));
@@ -5396,7 +5581,8 @@ __SEARCHABLE_SELECT_CSS__
         createdAt: tx.createdAt || new Date().toISOString().slice(0, 19).replace('T', ' ')
       };
       list.unshift(entry);
-      localStorage.setItem(DB_TX_KEY, JSON.stringify(list));
+      _txMemoryCache = list.slice();
+      safeSetLocalStorage(DB_TX_KEY, JSON.stringify(list));
     }
 
     function resolveRoleFromUsername(username) {
@@ -5522,7 +5708,25 @@ __SEARCHABLE_SELECT_CSS__
           }
           return null;
         }
-        return await res.json();
+        if (res.status === 413) {
+          return {
+            status: 'error',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: 'ขนาดไฟล์รูปภาพหรือข้อมูลใหญ่เกินขีดจำกัดของเซิร์ฟเวอร์ (HTTP 413) กรุณาลดขนาดรูปภาพแล้วลองใหม่'
+          };
+        }
+        try {
+          return await res.json();
+        } catch (parseErr) {
+          if (!res.ok) {
+            return {
+              status: 'error',
+              code: 'HTTP_' + res.status,
+              message: `เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ${res.status}) กรุณาลองใหม่อีกครั้ง`
+            };
+          }
+          return null;
+        }
       } catch (err) {
         console.warn('MySQL API unreachable, saved to localStorage fallback:', err);
         return null;
@@ -8382,16 +8586,57 @@ __SEARCHABLE_SELECT_CSS__
       }, 250);
     }
 
-    function readFileAsDataURL(fileInput) {
+    function readFileAsDataURL(fileInput, maxDim = 640, jpegQuality = 0.78) {
       return new Promise((resolve) => {
         if (!fileInput || !fileInput.files || !fileInput.files[0]) {
           resolve(null);
           return;
         }
+        const file = fileInput.files[0];
         const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target.result);
+        reader.onload = (e) => {
+          const rawDataUrl = e.target.result;
+          if (!rawDataUrl || typeof rawDataUrl !== 'string' || !rawDataUrl.startsWith('data:image/')) {
+            resolve(rawDataUrl || null);
+            return;
+          }
+          // Compress & resize uploaded images via HTML5 Canvas to prevent localStorage/DB bloat
+          const img = new Image();
+          img.onload = () => {
+            try {
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (w > maxDim || h > maxDim) {
+                if (w >= h) {
+                  h = Math.max(1, Math.round(h * (maxDim / w)));
+                  w = maxDim;
+                } else {
+                  w = Math.max(1, Math.round(w * (maxDim / h)));
+                  h = maxDim;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                resolve(rawDataUrl);
+                return;
+              }
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              const compressed = canvas.toDataURL('image/jpeg', jpegQuality);
+              resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+            } catch (canvasErr) {
+              resolve(rawDataUrl);
+            }
+          };
+          img.onerror = () => resolve(rawDataUrl);
+          img.src = rawDataUrl;
+        };
         reader.onerror = () => resolve(null);
-        reader.readAsDataURL(fileInput.files[0]);
+        reader.readAsDataURL(file);
       });
     }
 
@@ -8476,6 +8721,12 @@ __SEARCHABLE_SELECT_CSS__
         `<option value="${c}" ${existing && existing.category === c ? 'selected' : ''}>${c}</option>`
       ).join('');
       const isMulti = existing ? Boolean(existing.is_multi_unit) : true;
+      const existingPieceIsBase64 = Boolean(existing && typeof existing.image_piece === 'string' && existing.image_piece.startsWith('data:image/'));
+      const existingBoxIsBase64 = Boolean(existing && typeof existing.image_box === 'string' && existing.image_box.startsWith('data:image/'));
+      const initPieceInputVal = existing ? (existingPieceIsBase64 ? '' : escapeHtml(existing.image_piece || '')) : '';
+      const initBoxInputVal = existing ? (existingBoxIsBase64 ? '' : escapeHtml(existing.image_box || '')) : '';
+      const piecePlaceholder = existingPieceIsBase64 ? 'มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)' : 'assets/images/...';
+      const boxPlaceholder = existingBoxIsBase64 ? 'มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)' : 'assets/images/...';
 
       Swal.fire({
         title: existing ? 'แก้ไขรายการพัสดุ' : 'เพิ่มรายการพัสดุใหม่เข้าคลัง',
@@ -8536,12 +8787,12 @@ __SEARCHABLE_SELECT_CSS__
               <div>
                 <label style="font-size: 0.8rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">รูปภาพหน่วยย่อย (อัปโหลดหรือระบุไฟล์)</label>
                 <input type="file" id="swal-item-file-piece" accept="image/*" style="font-size: 0.75rem; width: 100%; margin-bottom: 4px;">
-                <input id="swal-item-img-piece" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="assets/images/..." value="${existing ? (existing.image_piece || '') : ''}">
+                <input id="swal-item-img-piece" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="${piecePlaceholder}" value="${initPieceInputVal}">
               </div>
               <div>
                 <label style="font-size: 0.8rem; font-weight: 600; color: #334155; display: block; margin-bottom: 4px;">รูปภาพหน่วยใหญ่/กล่อง</label>
                 <input type="file" id="swal-item-file-box" accept="image/*" style="font-size: 0.75rem; width: 100%; margin-bottom: 4px;">
-                <input id="swal-item-img-box" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="assets/images/..." value="${existing ? (existing.image_box || '') : ''}">
+                <input id="swal-item-img-box" class="swal2-input" style="margin: 0; width: 100%; height: 34px; font-size: 0.8rem;" placeholder="${boxPlaceholder}" value="${initBoxInputVal}">
               </div>
             </div>
           </div>
@@ -8576,8 +8827,14 @@ __SEARCHABLE_SELECT_CSS__
           const uploadedPiece = await readFileAsDataURL(document.getElementById('swal-item-file-piece'));
           const uploadedBox = await readFileAsDataURL(document.getElementById('swal-item-file-box'));
           const defaultFallbackImg = 'assets/images/แฟ้มเสนอ เล่ม.jpeg';
-          const image_piece = uploadedPiece || document.getElementById('swal-item-img-piece').value.trim() || defaultFallbackImg;
-          const image_box = uploadedBox || document.getElementById('swal-item-img-box').value.trim() || image_piece;
+          const typedPiece = document.getElementById('swal-item-img-piece').value.trim();
+          const typedBox = document.getElementById('swal-item-img-box').value.trim();
+          const image_piece = uploadedPiece || typedPiece || (existing && existing.image_piece ? existing.image_piece : defaultFallbackImg);
+          const rawImgBox = uploadedBox || typedBox || (existing && existingBoxIsBase64 ? existing.image_box : '');
+          // Avoid duplicating large inline Base64 image data into image_box when no separate box photo is provided
+          const image_box = rawImgBox
+            ? (rawImgBox === image_piece && image_piece.startsWith('data:image/') ? '' : rawImgBox)
+            : (image_piece.startsWith('data:image/') ? '' : image_piece);
 
           return {
             name,
@@ -8595,56 +8852,67 @@ __SEARCHABLE_SELECT_CSS__
         }
       }).then(async (result) => {
         if (!result.isConfirmed || !result.value) return;
-        const val = result.value;
-        const currentItems = getItemsDB();
-        const staffUser = getLoggedInStaff();
-        const recBy = staffUser ? (staffUser.name || staffUser.username) : 'เจ้าหน้าที่พัสดุ สวท.';
+        try {
+          const val = result.value;
+          const currentItems = getItemsDB();
+          const staffUser = getLoggedInStaff();
+          const recBy = staffUser ? (staffUser.name || staffUser.username) : 'เจ้าหน้าที่พัสดุ สวท.';
 
-        // Send id: null when creating a new item so PostgreSQL SERIAL RETURNING id generates the real ID
-        const apiPayload = existing
-          ? { id: existing.id, ...val, recordedBy: recBy }
-          : { id: null, ...val, recordedBy: recBy };
+          // Send id: null when creating a new item so PostgreSQL SERIAL RETURNING id generates the real ID
+          const apiPayload = existing
+            ? { id: existing.id, ...val, recordedBy: recBy }
+            : { id: null, ...val, recordedBy: recBy };
 
-        const apiRes = await postToMySQLAPI('saveItem', apiPayload);
-        if (apiRes && apiRes.status === 'error') {
+          const apiRes = await postToMySQLAPI('saveItem', apiPayload);
+          if (apiRes && apiRes.status === 'error') {
+            Swal.fire({
+              icon: 'error',
+              title: 'บันทึกรายการพัสดุไม่สำเร็จ',
+              text: apiRes.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูลลงฐานข้อมูล',
+              confirmButtonColor: '#1e40af',
+              confirmButtonText: 'ตกลง'
+            });
+            return;
+          }
+
+          let savedItem = null;
+          if (existing) {
+            const idx = currentItems.findIndex(i => Number(i.id) === Number(existing.id));
+            if (idx !== -1) {
+              currentItems[idx] = { ...currentItems[idx], ...val };
+              savedItem = currentItems[idx];
+            }
+          } else {
+            const maxId = currentItems.reduce((m, i) => Math.max(m, Number(i.id) || 0), 0);
+            const newId = (apiRes && apiRes.id) ? Number(apiRes.id) : (maxId + 1);
+            savedItem = {
+              id: newId,
+              ...val,
+              reserved_pieces: 0
+            };
+            currentItems.push(savedItem);
+          }
+
+          saveItemsDB(currentItems);
+          renderInventoryTable();
+
+          Swal.fire({
+            icon: 'success',
+            title: existing ? 'แก้ไขรายการพัสดุสำเร็จ' : 'เพิ่มรายการพัสดุใหม่สำเร็จ',
+            text: `"${val.name}" พร้อมให้เบิกใช้งานในหน้าแคตตาล็อกทันที`,
+            timer: 2000,
+            showConfirmButton: false
+          });
+        } catch (err) {
+          console.error('openItemModal save error:', err);
           Swal.fire({
             icon: 'error',
             title: 'บันทึกรายการพัสดุไม่สำเร็จ',
-            text: apiRes.message || 'เกิดข้อผิดพลาดในการบันทึกข้อมูลลงฐานข้อมูล',
+            text: (err && err.message) ? err.message : 'เกิดข้อผิดพลาดในการแสดงผลหรือบันทึกข้อมูล',
             confirmButtonColor: '#1e40af',
             confirmButtonText: 'ตกลง'
           });
-          return;
         }
-
-        let savedItem = null;
-        if (existing) {
-          const idx = currentItems.findIndex(i => Number(i.id) === Number(existing.id));
-          if (idx !== -1) {
-            currentItems[idx] = { ...currentItems[idx], ...val };
-            savedItem = currentItems[idx];
-          }
-        } else {
-          const maxId = currentItems.reduce((m, i) => Math.max(m, Number(i.id) || 0), 0);
-          const newId = (apiRes && apiRes.id) ? Number(apiRes.id) : (maxId + 1);
-          savedItem = {
-            id: newId,
-            ...val,
-            reserved_pieces: 0
-          };
-          currentItems.push(savedItem);
-        }
-
-        saveItemsDB(currentItems);
-        renderInventoryTable();
-
-        Swal.fire({
-          icon: 'success',
-          title: existing ? 'แก้ไขรายการพัสดุสำเร็จ' : 'เพิ่มรายการพัสดุใหม่สำเร็จ',
-          text: `"${val.name}" พร้อมให้เบิกใช้งานในหน้าแคตตาล็อกทันที`,
-          timer: 2000,
-          showConfirmButton: false
-        });
       });
     }
 
@@ -9680,6 +9948,12 @@ __SEARCHABLE_SELECT_JS__
 
     // Real-time synchronization across tabs/windows
     window.addEventListener('storage', (e) => {
+      if (e.key === DB_ITEMS_KEY) _itemsMemoryCache = null;
+      if (e.key === DB_REQS_KEY) _reqsMemoryCache = null;
+      if (e.key === DB_USERS_KEY) _usersMemoryCache = null;
+      if (e.key === DB_DEPTS_KEY) _deptsMemoryCache = null;
+      if (e.key === DB_QUOTAS_KEY) _quotasMemoryCache = null;
+      if (e.key === DB_TX_KEY) _txMemoryCache = null;
       if (e.key === DB_REQS_KEY || e.key === DB_ITEMS_KEY || e.key === DB_USERS_KEY || e.key === DB_DEPTS_KEY || e.key === DB_QUOTAS_KEY) {
         loadStaffDashboard();
       }
@@ -9692,6 +9966,7 @@ __SEARCHABLE_SELECT_JS__
 staff_html = (
     staff_template
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
+    .replace('__MYSQL_API_URL__', json.dumps(MYSQL_API_URL))
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
     .replace('__SHARED_PORTAL_JS_HELPERS__', SHARED_PORTAL_JS_HELPERS)

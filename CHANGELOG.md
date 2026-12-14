@@ -19,59 +19,57 @@
 ---
 
 ## [3.8.8] - 2026-12-14
-### Fixed
-- รองรับบัญชี built-in (`admin_staff`, `staff`, `head`, ฯลฯ) เมื่อส่งคำขอเบิกพัสดุ (`createRequisition`) ผ่าน Cross-Portal SSO บน `index.html` โดยผูกเข้ากับโปรไฟล์ built-in เมื่อไม่มีแถวในตาราง `users`
-- ส่งเวลา `bangkok_now()` ลง `created_at` โดยตรงใน `INSERT INTO requisitions` และ `stock_transactions` พร้อมเพิ่ม `command: ["postgres", "-c", "timezone=Asia/Bangkok"]` ใน `docker-compose.yml` เพื่อให้ volume เดิมของ PostgreSQL ใช้เวลาไทยทันที
-- รองรับการอ่านค่า `HEAD_PASSWORD` จาก environment variable ใน `load_env_config()` และ fallback ไป `STAFF_PASSWORD` อย่างปลอดภัยเมื่อค่าเป็นสตริงว่าง
+### Added
+- ติดตั้งชุด AI Agent Skills ของ **Ponytail v5.4.0** (`DietrichGebert/ponytail`) ทั้ง 7 สกิลลงใน `.agents/skills/` พร้อมผสานกฎการทำงานเข้ากับ `AGENTS.md`, `.cursorrules`, และ `.github/copilot-instructions.md`
 
-### Security
-- เพิ่ม `requirements-dev.txt` ลงใน `forbidden_files` ของ `is_safe_static_path` เพื่อป้องกันการดาวน์โหลดผ่าน HTTP
-
----
-
-## [3.8.7] - 2026-12-14
-### Fixed
-- อัปเดต `requisitions.requester` และ `requisitions.dept` อัตโนมัติเมื่อเปลี่ยนชื่อบุคลากร (`handle_save_user`) หรือเปลี่ยนชื่อกลุ่มงาน (`handle_update_department`) เพื่อไม่ให้ยอดใช้โควตาประจำเดือนรีเซ็ตเป็น 0
-- แยกดักจับ `(ValueError, TypeError)` ใน `do_POST` ให้ส่งกลับ HTTP `400` (`INVALID_INPUT`) แทน HTTP `503` (`DB_ERROR`) เมื่ออินพุตตัวเลขผิดรูปแบบ
-
-### Changed
-- ปรับ `handle_export_monthly_analytics_excel` ให้ใช้ข้อมูล `monthRequisitions` (พร้อม `include_all_requisitions=True`) จากการคิวรีครั้งเดียวแทนการเรียก `handle_get_requisitions` ซ้ำรอบสอง
-- แยกแพ็กเกจทดสอบและไดรเวอร์เสริม (`PyMySQL`, `pytest`, `pytest-cov`) ออกจาก `requirements.txt` ไปไว้ `requirements-dev.txt` (และอัปเดต `.github/workflows/ci.yml`) เพื่อให้ Docker image ใช้งานจริงเบาลง
-- รวมฟังก์ชัน JS ที่ใช้ร่วมกัน (`escapeHtml`, `getThaiDatetime`, `formatThaiDatetime`, `isSafeSignatureDataUrl`, `renderPdfItemsRows`) ไว้จุดเดียวใน `SHARED_PORTAL_JS_HELPERS` ของ `scripts/generate_separated_portals.py`
-- เพิ่มชุดทดสอบครอบคลุม `init_database_schema` (RealDictCursor), การซิงค์ชื่อผู้เบิก/กลุ่มงาน, การส่งออก Excel รอบเดียว, HTTP 400 `INVALID_INPUT`, และการกรองเดือน/REJECTED บน PostgreSQL จริง
-
-### Security
-- ลบการเก็บรหัสผ่านผู้ใช้แบบ plaintext ลง `localStorage` ในหน้าจัดการบุคลากรของ `staff.html`
-
-### Removed
-- ลบสคริปต์เก่าที่พังและซ้ำซ้อน (`scripts/verify_live_security_fixes.py`, `scripts/migrate_user_passwords.py`), ตัวแปร `.env` ที่ไม่ถูกใช้ใน `scripts/generate_separated_portals.py` และ `ADMIN_PASSWORD_HASH` รวมถึงเงื่อนไข unreachable ใน `handle_save_user`
-
----
-
-## [3.8.6] - 2026-12-14
 ### Fixed
 - แก้บั๊ก `backend/init_db.py` ที่แกะแถวจาก `RealDictCursor` แบบ tuple ทำให้รันตั้งฐานข้อมูล PostgreSQL ล้มเหลว
 - แก้บั๊ก `handle_complete_requisition` และ `handle_reject_requisition` ใน `backend/server.py` ที่ตีความ `approved_pieces = 0` เป็น falsy แล้วไปตัดสต๊อก/คืนยอดจองเต็ม `total_pieces`
 - แก้บั๊กคิวรี `items_query` ใน `handle_get_monthly_analytics` ให้รวมยอด `ri.total_pieces` เฉพาะคำขอที่ตรงงวดและไม่ถูกปฏิเสธ (`CASE WHEN r.id IS NOT NULL`)
-- ปรับเวลาฝั่ง Backend ให้ใช้เขตเวลา `Asia/Bangkok` (UTC+7) ผ่าน `bangkok_now()` และตั้ง `TZ=Asia/Bangkok` ใน `Dockerfile` และ `docker-compose.yml`
+- ปรับเวลาฝั่ง Backend ให้ใช้เขตเวลา `Asia/Bangkok` (UTC+7) ผ่าน `bangkok_now()`, ส่ง `created_at` โดยตรงใน `INSERT INTO requisitions`/`stock_transactions`, และตั้ง `TZ=Asia/Bangkok` + `postgres -c timezone=Asia/Bangkok` ใน `Dockerfile`/`docker-compose.yml`
+- อัปเดต `requisitions.requester` และ `requisitions.dept` อัตโนมัติเมื่อเปลี่ยนชื่อบุคลากรหรือเปลี่ยนชื่อกลุ่มงาน เพื่อไม่ให้ยอดใช้โควตาประจำเดือนรีเซ็ตเป็น 0
+- แยกดักจับ `(ValueError, TypeError)` ใน `do_POST` ให้ส่งกลับ HTTP `400` (`INVALID_INPUT`) แทน HTTP `503` (`DB_ERROR`) เมื่ออินพุตตัวเลขผิดรูปแบบ
+- รองรับบัญชี built-in (`admin_staff`, `staff`, `head`, ฯลฯ) เมื่อส่งคำขอเบิกพัสดุผ่าน Cross-Portal SSO บน `index.html` และรองรับการอ่าน `HEAD_PASSWORD` จาก environment variable
+
+### Changed
+- ปรับ `handle_export_monthly_analytics_excel` ให้ใช้ `monthRequisitions` (`include_all_requisitions=True`) จากการคิวรีครั้งเดียวแทนการเรียก `handle_get_requisitions` ซ้ำรอบสอง
+- แยกแพ็กเกจทดสอบและไดรเวอร์เสริม (`PyMySQL`, `pytest`, `pytest-cov`) ออกจาก `requirements.txt` ไปไว้ `requirements-dev.txt` (และอัปเดต `.github/workflows/ci.yml`)
+- รวมฟังก์ชัน JS ที่ใช้ร่วมกัน (`escapeHtml`, `getThaiDatetime`, `formatThaiDatetime`, `isSafeSignatureDataUrl`, `renderPdfItemsRows`) ไว้จุดเดียวใน `SHARED_PORTAL_JS_HELPERS` ของ `scripts/generate_separated_portals.py`
 
 ### Security
-- ป้องกันสิทธิ์ `STAFF` ยกระดับสิทธิ์เป็น `ADMIN`/`HEAD` หรือแก้ไขบัญชีผู้มีสิทธิ์สูงผ่าน `handle_save_user` พร้อมบังคับเขียนทับ `caller_role` จาก token ฝั่งเซิร์ฟเวอร์เสมอ
+- ป้องกันสิทธิ์ `STAFF` ยกระดับสิทธิ์เป็น `ADMIN`/`HEAD` หรือแก้ไขบัญชีผู้มีสิทธิ์สูงผ่าน `handle_save_user` พร้อมเขียนทับ `caller_role` จาก token เสมอ
 - ลบเงื่อนไขรหัสผ่านหลังบ้าน `"sdu1234"` แบบ hardcode ใน `handle_login_staff` และ `handle_login_requester` โดยใช้ `hmac.compare_digest` เทียบกับรหัสผ่านที่ตั้งค่าจริงเท่านั้น
-- เข้ารหัสรหัสผ่านตั้งต้นทั้ง 15 บัญชีใน `backend/schema_postgres.sql` และ `backend/schema.sql` เป็น `pbkdf2_sha256$` แทน plaintext
-- ผูกชื่อผู้ขอเบิกและหน่วยงานใน `createRequisition` เข้ากับเจ้าของ Requester Token จริงจากฐานข้อมูล ป้องกันการสวมชื่อและตัดโควตาผู้อื่น
-- บล็อก `postgres-data/` และ `Dockerfile` ใน `is_safe_static_path` (พร้อมเปลี่ยนมาใช้ `os.path.commonpath`) และเพิ่ม `postgres-data/`, `reports/`, `.agents/` ลง `.dockerignore`
-- บังคับตรวจสอบ Token สำหรับ `GET /api?action=trackRequisition` เพื่อป้องกันการเปิดเผยเบอร์โทรศัพท์และลายเซ็นดิจิทัลโดยไม่ล็อกอิน
-- ปิดช่องโหว่ Stored XSS ใน `scripts/generate_separated_portals.py` (`index.html` และ `staff.html`) โดยครอบ `escapeHtml()` กับชื่อผู้ใช้ ตำแหน่ง กลุ่มงาน ชื่อพัสดุ และหน่วยนับที่แทรกผ่าน `innerHTML`
+- ผูกชื่อผู้ขอเบิกและหน่วยงานใน `createRequisition` เข้ากับเจ้าของ Requester Token จริง ป้องกันการสวมชื่อและตัดโควตาผู้อื่น
+- บล็อก `postgres-data/`, `Dockerfile`, และ `requirements-dev.txt` ใน `is_safe_static_path` (ใช้ `os.path.commonpath`) และเพิ่ม `postgres-data/`, `reports/`, `.agents/` ลง `.dockerignore`
+- บังคับตรวจสอบ Token สำหรับ `GET /api?action=trackRequisition`
+- ปิดช่องโหว่ Stored XSS ใน `index.html` / `staff.html` ด้วย `escapeHtml()` และลบการเก็บรหัสผ่านผู้ใช้แบบ plaintext ลง `localStorage`
+
+### Removed
+- ลบสคริปต์เก่าที่พังและซ้ำซ้อน (`scripts/verify_live_security_fixes.py`, `scripts/migrate_user_passwords.py`), ตัวแปร `.env` ที่ไม่ใช้ใน `scripts/generate_separated_portals.py` และ `ADMIN_PASSWORD_HASH`
 
 ---
 
-## [3.8.5] - 2026-12-14
-### Added
-- ติดตั้งชุด AI Agent Skills ของ **Ponytail v5.4.0** (`DietrichGebert/ponytail`) ทั้ง 7 สกิลลงใน `.agents/skills/` (`ponytail`, `ponytail-review`, `ponytail-audit`, `ponytail-debt`, `ponytail-gain`, `ponytail-help`, `ponytail-task-to-pr`) เพื่อใช้งานร่วมกับ Antigravity และเอเจนต์ที่รองรับมาตรฐาน `.agents/skills/`
+## [3.8.6] - 2026-11-29
+### Fixed
+- ปรับหน้าต่าง **"แก้ไขรายการพัสดุ"** (`openItemModal` ใน `staff.html` / `scripts/generate_separated_portals.py`) ไม่ให้นำข้อความรูปภาพ `data:image/jpeg;base64,...` ยาวหลายหมื่นตัวอักษรไปแสดงในช่อง input path รูปภาพ โดยเปลี่ยนเป็นข้อความแจ้ง `"มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)"` และคงรูปภาพ Base64 เดิมไว้อัตโนมัติหากไม่ได้อัปโหลดหรือระบุไฟล์ใหม่
+- เพิ่มตัวป้องกันใน `handle_save_item` (`backend/server.py`) เวลาแก้ไขรายการพัสดุเดิมที่มีรูปอัปโหลด `data:image/...` ในฐานข้อมูล ไม่ให้ถูกเขียนทับด้วยรูป fallback เริ่มต้น (`assets/images/แฟ้มเสนอ เล่ม.jpeg`) ในกรณีที่หน้าเว็บเปิดแก้ไขจากข้อมูลแคชย่อใน `localStorage` ขณะออฟไลน์
+
+---
+
+## [3.8.5] - 2026-11-29
+### Security
+- Remove destructive table drops and plaintext demo account/data seeds from setup schemas.
+
+### Fixed
+- แก้ไขปัญหาเพิ่มรายการพัสดุในหน้าเจ้าหน้าที่ (`staff.html`) ได้ประมาณ 21 รายการแล้วรายการที่ 22 ไม่ขึ้นในตาราง เนื่องจาก `localStorage` เต็มลิมิต 5 MB (`QuotaExceededError`) จากการเก็บรูปภาพ Base64 ขนาดเต็มและคัดลอกซ้ำลงทั้ง `image_piece` และ `image_box`:
+  - เพิ่มชั้นแคชในหน่วยความจำ (In-Memory Cache) และตัวจัดการ `safeSetLocalStorage` + `compactItemsForStorage` / `compactReqsForStorage` ในทั้ง `staff.html` และ `index.html` เพื่อป้องกัน `QuotaExceededError` ไม่ให้ขัดขวาง `renderInventoryTable()` และ `syncFromMySQLAPI()` ขณะที่ยังคงแสดงข้อมูลและรูปภาพครบถ้วนจากฐานข้อมูล PostgreSQL
+  - เพิ่มการย่อขนาดและบีบอัดรูปภาพอัตโนมัติด้วย HTML5 `<canvas>` (สูงสุด 640px, JPEG 0.78) ใน `readFileAsDataURL()` เพื่อลดขนาดไฟล์ก่อนบันทึก
+  - ยกเลิกการคัดลอกข้อมูลรูป Base64 ซ้ำจาก `image_piece` ไปเก็บใน `image_box` ทั้งในฝั่งหน้าบ้าน (`openItemModal`) และหลังบ้าน (`handle_save_item` ใน `backend/server.py`) พร้อม fallback อัตโนมัติใน `renderCatalog()`
+  - เพิ่มการจัดการข้อความแจ้งเตือนเมื่อเกิด HTTP 413 หรือข้อผิดพลาดใน `postToMySQLAPI()` และ `openItemModal()` ไม่ให้ข้อผิดพลาดหายไปเงียบ ๆ
 
 ### Changed
-- ผสานกฎการทำงานแบบ **Ponytail (Lazy Senior Dev Mode)** เข้ากับ `AGENTS.md` (พร้อมเชื่อมโยงใน `.cursorrules` และ `.github/copilot-instructions.md`) โดยคงกฎหลักของโครงการ (`stock-order-rules`) ครบทุกข้อ
+- Gate sample department and requisition inserts behind opt-in SEED_DEMO_DATA; production default is off.
+- ปรับ `docker-compose.yml` และ `.env.example` ให้รองรับตัวแปร `POSTGRES_DATA_DIR` (`${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data`) เพื่อให้เซิร์ฟเวอร์ production แยกโฟลเดอร์ข้อมูล PostgreSQL ไว้นอกโฟลเดอร์ Git ได้อย่างปลอดภัยขณะยังคงค่าเริ่มต้นเดิม `./postgres-data` โดยไม่กระทบข้อมูลปัจจุบัน
 
 ---
 

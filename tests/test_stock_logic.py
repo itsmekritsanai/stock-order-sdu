@@ -235,7 +235,8 @@ class TestPostgresSchemaAndConfiguration:
         assert "CREATE TABLE requisition_items" in content
         assert "CREATE TABLE stock_transactions" in content
         assert "update_updated_at_column" in content
-        assert "setval" in content
+        assert "CREATE TABLE" in content
+        assert "DROP TABLE" not in content
 
     def test_docker_compose_configuration(self):
         compose_file = os.path.join(PROJECT_ROOT, "docker-compose.yml")
@@ -246,7 +247,7 @@ class TestPostgresSchemaAndConfiguration:
 
         assert "postgres:17-alpine" in content
         assert "sdu_stock_app" in content
-        assert "./postgres-data:/var/lib/postgresql/data" in content
+        assert "${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data" in content
         assert "5433:5432" in content or "DB_PORT" in content
 
     def test_no_legacy_db_gui_files_present(self):
@@ -1695,7 +1696,7 @@ class TestPhase8ExtendedRequirements:
 
         with open(os.path.join(PROJECT_ROOT, "docker-compose.yml"), "r", encoding="utf-8") as f:
             dc_txt = f.read()
-        assert "./postgres-data:/var/lib/postgresql/data" in dc_txt
+        assert "${POSTGRES_DATA_DIR:-./postgres-data}:/var/lib/postgresql/data" in dc_txt
         assert "127.0.0.1" in dc_txt
         assert "AUTH_BYPASS" in dc_txt
 
@@ -1905,9 +1906,9 @@ class TestPhase8ExtendedRequirements:
         for sql_file in ("backend/schema_postgres.sql", "backend/schema.sql"):
             with open(os.path.join(PROJECT_ROOT, sql_file), "r", encoding="utf-8") as f:
                 sql_txt = f.read()
-            assert "กลุ่มงานเคาน์เตอร์บริการ" in sql_txt
-            for uname in expected_usernames:
-                assert f"'{uname}'" in sql_txt, f"{sql_file} missing seed username {uname}"
+            assert "DROP TABLE" not in sql_txt, f"{sql_file} must not contain destructive DROP TABLE"
+            for leaked in ("J08111972", "bowmin/18092545", "Sarika@1978", "S123456"):
+                assert leaked not in sql_txt, f"{sql_file} must not contain plaintext password {leaked}"
         for html_file in ("index.html", "staff.html"):
             with open(os.path.join(PROJECT_ROOT, html_file), "r", encoding="utf-8") as f:
                 html_txt = f.read()
@@ -2021,11 +2022,11 @@ class TestPhase8ExtendedRequirements:
             assert server.handle_login_staff({"username": "admin_staff", "password": "StrongProdPassword!99"})["status"] == "success"
             assert server.handle_login_staff({"username": "head", "password": "StrongHeadPassword!88"})["status"] == "success"
 
-        # #6: Seed SQL schemas store PBKDF2 hashes, never plaintext Book1 passwords
+        # #6: DDL-only SQL schemas exclude destructive drops and never leak plaintext Book1 passwords
         for sql_file in ("backend/schema_postgres.sql", "backend/schema.sql"):
             with open(os.path.join(PROJECT_ROOT, sql_file), "r", encoding="utf-8") as f:
                 sql_txt = f.read()
-            assert sql_txt.count("pbkdf2_sha256$") >= 15, f"{sql_file} should hash all 15 seed users"
+            assert "DROP TABLE" not in sql_txt, f"{sql_file} must not contain destructive DROP TABLE"
             for leaked in ("J08111972", "bowmin/18092545", "Sarika@1978", "S123456"):
                 assert leaked not in sql_txt, f"Plaintext password {leaked} leaked in {sql_file}"
 
@@ -2278,6 +2279,105 @@ class TestPhase8ExtendedRequirements:
             assert cfg["HEAD_PASSWORD"] == "EnvHeadPass!77"
         with patch.dict(server.CONFIG, {"STAFF_PASSWORD": "StaffPass!1", "HEAD_PASSWORD": ""}):
             assert server.handle_login_staff({"username": "head", "password": "StaffPass!1"})["status"] == "success"
+
+    def test_quota_safe_storage_and_image_dedup_v385(self):
+        """Verify localStorage QuotaExceededError immunity, Canvas image compression, and Base64 image_box deduplication (v3.8.5)."""
+        import server
+
+        # 1. Backend handle_save_item must not duplicate inline Base64 image_piece into image_box
+        fake_b64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+        mock_conn = MagicMock()
+        mock_cur = MagicMock()
+        mock_cur.fetchone.return_value = {"id": 122}
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+        with patch("server.get_db_connection", return_value=mock_conn):
+            res_dup = server.handle_save_item({
+                "id": None,
+                "name": "ซองกันกระแทก 270´327",
+                "category": "ซองเอกสาร",
+                "is_multi_unit": True,
+                "unit_box_name": "ห่อ",
+                "unit_piece_name": "ซอง",
+                "pieces_per_box": 80,
+                "on_hand_pieces": 2400,
+                "min_alert": 20,
+                "monthly_limit": 0,
+                "image_piece": fake_b64,
+                "image_box": fake_b64,
+            })
+            assert res_dup["status"] == "success"
+            assert res_dup["id"] == 122
+            insert_call = next(
+                c for c in mock_cur.execute.call_args_list
+                if c.args and "INSERT INTO inventory_items" in str(c.args[0])
+            )
+            params = insert_call.args[1]
+            # image_piece kept, duplicate Base64 image_box cleared to ""
+            assert params[-2] == fake_b64
+            assert params[-1] == ""
+
+        # 1b. Updating an existing item that has a Base64 image in DB must not overwrite it with compacted fallback default
+        mock_conn_upd = MagicMock()
+        mock_cur_upd = MagicMock()
+        mock_cur_upd.fetchone.return_value = {
+            "id": 122,
+            "name": "ซองกันกระแทก 270´327",
+            "category": "ซองเอกสาร",
+            "is_multi_unit": 1,
+            "unit_box_name": "ห่อ",
+            "unit_piece_name": "ซอง",
+            "pieces_per_box": 80,
+            "on_hand_pieces": 2400,
+            "min_alert": 20,
+            "monthly_limit": 0,
+            "image_piece": fake_b64,
+            "image_box": "",
+        }
+        mock_conn_upd.cursor.return_value.__enter__.return_value = mock_cur_upd
+        with patch("server.get_db_connection", return_value=mock_conn_upd):
+            res_upd = server.handle_save_item({
+                "id": 122,
+                "name": "ซองกันกระแทก 270´327 (ปรับปรุง)",
+                "category": "ซองเอกสาร",
+                "is_multi_unit": True,
+                "unit_box_name": "ห่อ",
+                "unit_piece_name": "ซอง",
+                "pieces_per_box": 80,
+                "on_hand_pieces": 2400,
+                "min_alert": 50,
+                "monthly_limit": 0,
+                "image_piece": "assets/images/แฟ้มเสนอ เล่ม.jpeg",
+                "image_box": "",
+            })
+            assert res_upd["status"] == "success"
+            upd_call = next(
+                c for c in mock_cur_upd.execute.call_args_list
+                if c.args and "UPDATE inventory_items" in str(c.args[0])
+            )
+            upd_params = upd_call.args[1]
+            assert upd_params[-3] == fake_b64
+            assert upd_params[-2] == ""
+
+        # 2. Both portals must use quota-safe in-memory cache + compact localStorage fallback
+        for html_file in ("index.html", "staff.html"):
+            with open(os.path.join(PROJECT_ROOT, html_file), "r", encoding="utf-8") as f:
+                html_txt = f.read()
+            assert "function safeSetLocalStorage(" in html_txt, f"{html_file} missing safeSetLocalStorage"
+            assert "function compactItemsForStorage(" in html_txt, f"{html_file} missing compactItemsForStorage"
+            assert "let _itemsMemoryCache = null;" in html_txt, f"{html_file} missing _itemsMemoryCache"
+            assert "res.status === 413" in html_txt, f"{html_file} missing HTTP 413 handling"
+
+        # 3. Staff portal compresses uploaded images via Canvas & Requester portal falls back cleanly when image_box is empty
+        with open(os.path.join(PROJECT_ROOT, "staff.html"), "r", encoding="utf-8") as f:
+            stf_txt = f.read()
+        assert "document.createElement('canvas')" in stf_txt
+        assert "canvas.toDataURL('image/jpeg'" in stf_txt
+        assert "openItemModal save error:" in stf_txt
+        assert "มีรูปอัปโหลดไว้แล้ว (เลือกไฟล์ใหม่หากต้องการเปลี่ยน)" in stf_txt
+
+        with open(os.path.join(PROJECT_ROOT, "index.html"), "r", encoding="utf-8") as f:
+            idx_txt = f.read()
+        assert "(item.current_img_mode === 'box' && item.image_box) ? item.image_box : (item.image_piece" in idx_txt
 
 
 
