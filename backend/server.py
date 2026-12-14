@@ -1,7 +1,7 @@
 """
 Unified Web & REST API Server (backend/server.py)
 Project: ระบบจัดการวัสดุสำนักงานออนไลน์ มหาวิทยาลัยสวนดุสิต
-Version: 3.8.4
+Version: 3.8.8
 
 Features:
 - Serves Frontend Static Portals (index.html, staff.html, portal.html, assets/)
@@ -18,7 +18,7 @@ import random
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
@@ -28,7 +28,7 @@ try:
 except ImportError:
     from backend.excel_export import build_monthly_analytics_xlsx
 
-SYSTEM_VERSION = "3.8.4"
+SYSTEM_VERSION = "3.8.8"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA_SQL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema_postgres.sql")
 
@@ -36,6 +36,12 @@ THAI_MONTHS = [
     "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
     "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."
 ]
+BANGKOK_TZ = timezone(timedelta(hours=7))
+
+
+def bangkok_now() -> datetime:
+    """Return current Thailand local time (Asia/Bangkok, UTC+7) as naive datetime."""
+    return datetime.now(BANGKOK_TZ).replace(tzinfo=None)
 
 
 def load_env_config():
@@ -54,8 +60,8 @@ def load_env_config():
         "ALLOWED_ORIGINS": os.environ.get("ALLOWED_ORIGINS", "http://localhost:8080,http://127.0.0.1:8080"),
         "STAFF_USERNAME": os.environ.get("STAFF_USERNAME", "admin_staff"),
         "STAFF_PASSWORD": os.environ.get("STAFF_PASSWORD", "sdu1234"),
+        "HEAD_PASSWORD": os.environ.get("HEAD_PASSWORD", ""),
         "STAFF_AUTH_SECRET": os.environ.get("STAFF_AUTH_SECRET", "sdu_inventory_staff_secret_token_change_in_production"),
-        "ADMIN_PASSWORD_HASH": os.environ.get("ADMIN_PASSWORD_HASH", "sha256_or_bcrypt_hash_placeholder"),
         "DEFAULT_USER_PASSWORD": os.environ.get("DEFAULT_USER_PASSWORD", "sdu1234"),
         "REQUESTER_AUTH_SECRET": os.environ.get("REQUESTER_AUTH_SECRET", "sdu_inventory_requester_secret_token_change_in_production"),
         "AUTH_BYPASS": os.environ.get("AUTH_BYPASS", "false"),
@@ -463,7 +469,7 @@ def dict_cursor(conn):
 def format_thai_datetime(dt=None):
     """Format datetime as Thai Buddhist Era string (e.g. '29 ต.ค. 2569 14:30 น.')."""
     if dt is None:
-        dt = datetime.now()
+        dt = bangkok_now()
     thai_year = dt.year + 543
     month_str = THAI_MONTHS[dt.month - 1]
     return f"{dt.day} {month_str} {thai_year} {dt.strftime('%H:%M')} น."
@@ -471,7 +477,7 @@ def format_thai_datetime(dt=None):
 
 def generate_doc_no():
     """Generate official requisition document number REQ-YYYYMM-XXXX in Buddhist Era."""
-    now = datetime.now()
+    now = bangkok_now()
     thai_year = now.year + 543
     month = f"{now.month:02d}"
     rand_digits = random.randint(1000, 9999)
@@ -904,9 +910,9 @@ def handle_get_item_transactions(params):
         conn.close()
 
 
-def handle_get_monthly_analytics(params):
+def handle_get_monthly_analytics(params, include_all_requisitions=False):
     month_filter = params.get("month", [""])[0].strip() if isinstance(params.get("month"), list) else str(params.get("month") or "").strip()
-    cur_now = datetime.now()
+    cur_now = bangkok_now()
     if not month_filter:
         month_filter = cur_now.strftime("%Y-%m")
 
@@ -993,7 +999,7 @@ def handle_get_monthly_analytics(params):
                     i.name,
                     i.category,
                     i.unit_piece_name,
-                    COALESCE(SUM(ri.total_pieces), 0) as total_pieces,
+                    COALESCE(SUM(CASE WHEN r.id IS NOT NULL THEN ri.total_pieces ELSE 0 END), 0) as total_pieces,
                     COUNT(DISTINCT r.id) as req_count
                 FROM inventory_items i
                 LEFT JOIN requisition_items ri ON i.id = ri.item_id
@@ -1205,6 +1211,7 @@ def handle_get_monthly_analytics(params):
 
             month_requisitions = []
             try:
+                limit_clause = "" if include_all_requisitions else "LIMIT 500"
                 req_list_query = f"""
                     SELECT
                         r.id, r.date, r.requester, r.dept, r.phone, r.purpose, r.status,
@@ -1214,7 +1221,7 @@ def handle_get_monthly_analytics(params):
                     FROM requisitions r
                     {where_req_clause}
                     ORDER BY r.created_at DESC, r.id DESC
-                    LIMIT 500
+                    {limit_clause}
                 """
                 cur.execute(req_list_query, tuple(query_args))
                 m_req_rows = cur.fetchall()
@@ -1314,12 +1321,15 @@ STATUS_THAI_LABELS = {
 
 def handle_export_monthly_analytics_excel(params):
     """Build styled multi-sheet native Excel (.xlsx) workbook for monthly analytics."""
-    analytics_res = handle_get_monthly_analytics(params)
+    analytics_res = handle_get_monthly_analytics(params, include_all_requisitions=True)
     analytics_data = analytics_res.get("data", {})
     resolved_month = analytics_data.get("month") or "ALL"
 
-    reqs_res = handle_get_requisitions({"month": [resolved_month]})
-    req_list = reqs_res.get("data", []) if isinstance(reqs_res, dict) else []
+    if "monthRequisitions" in analytics_data and isinstance(analytics_data["monthRequisitions"], list):
+        req_list = analytics_data["monthRequisitions"]
+    else:
+        reqs_res = handle_get_requisitions({"month": [resolved_month]})
+        req_list = reqs_res.get("data", []) if isinstance(reqs_res, dict) else []
 
     detail_rows = []
     for req in req_list:
@@ -1355,8 +1365,9 @@ def handle_create_requisition(payload):
     phone = str(payload.get("phone", "")).strip()
     purpose = str(payload.get("purpose", "")).strip()
     items = payload.get("items", [])
+    auth_requester_username = str(payload.get("_auth_requester_username") or "").strip()
 
-    if not requester or not dept or not purpose or not items or not isinstance(items, list):
+    if (not auth_requester_username and (not requester or not dept)) or not purpose or not items or not isinstance(items, list):
         return {"status": "error", "message": "ข้อมูลคำขอเบิกไม่ครบถ้วน (ผู้เบิก, หน่วยงาน, วัตถุประสงค์, รายการพัสดุ)"}
 
     raw_doc_no = str(payload.get("id") or "").strip()
@@ -1399,6 +1410,33 @@ def handle_create_requisition(payload):
     conn = get_db_connection()
     try:
         with dict_cursor(conn) as cur:
+            # Bind requester & dept to the authenticated requester account so a token cannot impersonate another user
+            if auth_requester_username:
+                cur.execute(
+                    "SELECT name, dept FROM users WHERE LOWER(username) = LOWER(%s) AND is_active = 1 LIMIT 1",
+                    (auth_requester_username,),
+                )
+                auth_user = cur.fetchone()
+                if auth_user:
+                    requester = str(auth_user.get("name") or "").strip()
+                    dept = str(auth_user.get("dept") or "").strip()
+                else:
+                    staff_alias = str(CONFIG.get("STAFF_USERNAME", "admin_staff")).strip().lower()
+                    builtin_aliases = {
+                        staff_alias, "admin_staff", "admin",
+                        "staff", "warehouse_staff", "screener", "officer",
+                        "head", "head_approver", "approver", "director",
+                    }
+                    if auth_requester_username.lower() in builtin_aliases:
+                        requester = get_role_label(get_staff_role(auth_requester_username))
+                        dept = "สำนักงานผู้อำนวยการสำนักส่งเสริมวิชาการและงานทะเบียน"
+                    else:
+                        conn.rollback()
+                        return {"status": "error", "code": "UNAUTHORIZED", "message": "ไม่พบบัญชีผู้ใช้งานที่ยืนยันตัวตนในระบบ"}
+                if not requester or not dept:
+                    conn.rollback()
+                    return {"status": "error", "message": "ข้อมูลผู้เบิกหรือหน่วยงานของบัญชีนี้ไม่ครบถ้วน"}
+
             # Acquire inventory_items row locks in ascending item_id order to prevent deadlocks
             db_items_map = {}
             for item_id in sorted(agg_totals_by_item.keys()):
@@ -1425,7 +1463,7 @@ def handle_create_requisition(payload):
                     }
 
             # Verify aggregated stock availability and monthly quotas per unique item_id
-            cur_now = datetime.now()
+            cur_now = bangkok_now()
             cur_iso_month = cur_now.strftime("%Y-%m")
             month_start, month_end, doc_pfx = parse_month_date_range(cur_iso_month)
             cur_be_doc = f"{doc_pfx}%" if doc_pfx else f"REQ-{(cur_now.year + 543)}{cur_now.month:02d}-%"
@@ -1524,10 +1562,10 @@ def handle_create_requisition(payload):
                     cur.execute("SAVEPOINT sp_req_insert")
                     cur.execute(
                         """
-                        INSERT INTO requisitions (id, date, requester, dept, phone, purpose, status, signature, reject_reason)
-                        VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', NULL, '')
+                        INSERT INTO requisitions (id, date, requester, dept, phone, purpose, status, signature, reject_reason, created_at, updated_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', NULL, '', %s, %s)
                         """,
-                        (doc_no, thai_date, requester, dept, phone, purpose),
+                        (doc_no, thai_date, requester, dept, phone, purpose, cur_now, cur_now),
                     )
                     cur.execute("RELEASE SAVEPOINT sp_req_insert")
                     inserted_req = True
@@ -1576,7 +1614,7 @@ def handle_create_requisition(payload):
             "status": "success",
             "message": "สร้างคำขอเบิกพัสดุในฐานข้อมูลสำเร็จ",
             "docNo": doc_no,
-            "createdAt": datetime.now().isoformat(),
+            "createdAt": bangkok_now().isoformat(),
         }
     except Exception as e:
         conn.rollback()
@@ -1638,7 +1676,7 @@ def handle_verify_requisition(payload):
                     (approved_qty, ri["id"]),
                 )
 
-            now = datetime.now()
+            now = bangkok_now()
             verified_date = str(payload.get("verified_date") or payload.get("verifiedDate") or format_thai_datetime(now)).strip()
 
             cur.execute(
@@ -1747,7 +1785,7 @@ def handle_approve_requisition(payload):
                     (approved_qty, ri["id"]),
                 )
 
-            now = datetime.now()
+            now = bangkok_now()
             approved_date = str(payload.get("approved_date") or payload.get("approvedDate") or format_thai_datetime(now)).strip()
 
             cur.execute(
@@ -1812,9 +1850,10 @@ def handle_complete_requisition(payload):
             cur.execute("SELECT * FROM requisition_items WHERE requisition_id = %s ORDER BY item_id ASC, id ASC FOR UPDATE", (doc_no,))
             req_items = cur.fetchall()
 
+            now = bangkok_now()
             for ri in req_items:
                 item_id = int(ri["item_id"])
-                approved_qty = int(ri["approved_pieces"] or ri["total_pieces"] or 0)
+                approved_qty = int(ri["approved_pieces"]) if ri["approved_pieces"] is not None else int(ri["total_pieces"] or 0)
 
                 cur.execute("SELECT * FROM inventory_items WHERE id = %s FOR UPDATE", (item_id,))
                 inv = cur.fetchone()
@@ -1830,13 +1869,12 @@ def handle_complete_requisition(payload):
                 )
                 cur.execute(
                     """
-                    INSERT INTO stock_transactions (item_id, transaction_type, change_pieces, balance_after, reference_type, reference_id, reason, recorded_by)
-                    VALUES (%s, 'OUT', %s, %s, 'REQUISITION', %s, %s, %s)
+                    INSERT INTO stock_transactions (item_id, transaction_type, change_pieces, balance_after, reference_type, reference_id, reason, recorded_by, created_at)
+                    VALUES (%s, 'OUT', %s, %s, 'REQUISITION', %s, %s, %s, %s)
                     """,
-                    (item_id, -approved_qty, new_on_hand, doc_no, f"จ่ายพัสดุตามใบเบิก {doc_no}", recorded_by),
+                    (item_id, -approved_qty, new_on_hand, doc_no, f"จ่ายพัสดุตามใบเบิก {doc_no}", recorded_by, now),
                 )
 
-            now = datetime.now()
             completed_date = str(payload.get("completed_date") or payload.get("completedDate") or format_thai_datetime(now)).strip()
 
             cur.execute(
@@ -1898,7 +1936,7 @@ def handle_reject_requisition(payload):
                 req_items = cur.fetchall()
                 for ri in req_items:
                     item_id = int(ri["item_id"])
-                    approved_qty = int(ri["approved_pieces"] or ri["total_pieces"] or 0)
+                    approved_qty = int(ri["approved_pieces"]) if ri["approved_pieces"] is not None else int(ri["total_pieces"] or 0)
                     cur.execute("SELECT * FROM inventory_items WHERE id = %s FOR UPDATE", (item_id,))
                     inv = cur.fetchone()
                     if inv:
@@ -1908,7 +1946,7 @@ def handle_reject_requisition(payload):
                             (new_reserved, item_id),
                         )
 
-            now = datetime.now()
+            now = bangkok_now()
             rejected_date = str(payload.get("rejected_date") or payload.get("rejectedDate") or format_thai_datetime(now)).strip()
 
             cur.execute(
@@ -1971,7 +2009,7 @@ def handle_restock_item(payload):
                 return {"status": "error", "message": f"ไม่พบพัสดุ ID {item_id}"}
 
             new_on_hand = int(inv["on_hand_pieces"] or 0) + qty
-            now = datetime.now()
+            now = bangkok_now()
             if unit_price > 0:
                 cur.execute(
                     "UPDATE inventory_items SET on_hand_pieces = %s, last_restocked_at = %s, last_unit_price = %s WHERE id = %s",
@@ -2035,10 +2073,10 @@ def handle_adjust_stock(payload):
             )
             cur.execute(
                 """
-                INSERT INTO stock_transactions (item_id, transaction_type, change_pieces, balance_after, reference_type, reference_id, reason, recorded_by)
-                VALUES (%s, 'ADJUST', %s, %s, 'ADJUSTMENT', NULL, %s, %s)
+                INSERT INTO stock_transactions (item_id, transaction_type, change_pieces, balance_after, reference_type, reference_id, reason, recorded_by, created_at)
+                VALUES (%s, 'ADJUST', %s, %s, 'ADJUSTMENT', NULL, %s, %s, %s)
                 """,
-                (item_id, diff, new_qty, reason, recorded_by),
+                (item_id, diff, new_qty, reason, recorded_by, bangkok_now()),
             )
 
         conn.commit()
@@ -2064,9 +2102,17 @@ def handle_save_user(payload):
     phone = str(payload.get("phone", "")).strip()
     username = str(payload.get("username", "")).strip()
     password = str(payload.get("password", "")).strip()
+    caller_role = str(payload.get("caller_role") or "").strip().upper()
     role = str(payload.get("role", "REQUESTER")).strip().upper()
     if role not in ("REQUESTER", "STAFF", "HEAD", "ADMIN"):
         role = "REQUESTER"
+
+    if caller_role and caller_role != "ADMIN" and role in ("STAFF", "HEAD", "ADMIN"):
+        return {
+            "status": "error",
+            "code": "FORBIDDEN_ROLE",
+            "message": "เฉพาะผู้ดูแลระบบ (ADMIN) เท่านั้นที่สามารถกำหนดสิทธิ์เจ้าหน้าที่/หัวหน้า/ผู้ดูแลระบบได้",
+        }
 
     if not name or not dept:
         return {"status": "error", "message": "กรุณาระบุชื่อ-นามสกุล และกลุ่มงาน/หน่วยงาน"}
@@ -2099,6 +2145,14 @@ def handle_save_user(payload):
                 cur.execute("SELECT id, name, password, role FROM users WHERE id = %s", (int(user_id),))
                 existing_row = cur.fetchone()
                 if existing_row:
+                    existing_role = str(existing_row.get("role") or "REQUESTER").strip().upper()
+                    if caller_role and caller_role != "ADMIN" and existing_role in ("STAFF", "HEAD", "ADMIN"):
+                        conn.rollback()
+                        return {
+                            "status": "error",
+                            "code": "FORBIDDEN_ROLE",
+                            "message": "เฉพาะผู้ดูแลระบบ (ADMIN) เท่านั้นที่สามารถแก้ไขบัญชีเจ้าหน้าที่/หัวหน้า/ผู้ดูแลระบบได้",
+                        }
                     old_user_name = existing_row.get("name") or ""
                     final_pass = hash_password(raw_pass) if raw_pass else (existing_row.get("password") or hash_password(default_user_pass))
                     final_role = role if "role" in payload else (existing_row.get("role") or "REQUESTER")
@@ -2109,6 +2163,10 @@ def handle_save_user(payload):
                     if old_user_name and old_user_name != name:
                         cur.execute(
                             "UPDATE quota_rules SET target_key = %s WHERE target_type = 'USER' AND target_key = %s",
+                            (name, old_user_name),
+                        )
+                        cur.execute(
+                            "UPDATE requisitions SET requester = %s WHERE requester = %s",
                             (name, old_user_name),
                         )
                 else:
@@ -2129,8 +2187,6 @@ def handle_save_user(payload):
                     row = cur.fetchone()
                     user_id = row["id"] if row else None
                 else:
-                    if not name:
-                        return {"status": "error", "message": "กรุณาระบุชื่อรายการพัสดุ"}
                     cur.execute(
                         "INSERT INTO users (name, username, password, role, position, dept, phone, is_active) VALUES (%s, %s, %s, %s, %s, %s, %s, 1)",
                         (name, username, final_pass, role, position, dept, phone),
@@ -2182,7 +2238,7 @@ def handle_login_requester(payload):
                 is_valid = verify_password(stored_pass, password)
             else:
                 default_user_pass = CONFIG.get("DEFAULT_USER_PASSWORD", "sdu1234")
-                is_valid = password in (default_user_pass, "sdu1234")
+                is_valid = hmac.compare_digest(password.encode("utf-8"), str(default_user_pass).encode("utf-8"))
             if not is_valid:
                 return {
                     "status": "error",
@@ -2322,6 +2378,10 @@ def handle_update_department(payload):
             )
             cur.execute(
                 "UPDATE quota_rules SET target_key = %s WHERE target_type = 'DEPT' AND (target_key = %s OR target_key = %s)",
+                (new_name, current_name, dept.get("full_label", current_name))
+            )
+            cur.execute(
+                "UPDATE requisitions SET dept = %s WHERE dept = %s OR dept = %s",
                 (new_name, current_name, dept.get("full_label", current_name))
             )
 
@@ -2692,7 +2752,7 @@ def verify_password(stored: str, password: str) -> bool:
                 return hmac.compare_digest(dk.hex(), expected_hash)
             except Exception:
                 return False
-    return hmac.compare_digest(stored, password)
+    return hmac.compare_digest(stored.encode("utf-8"), password.encode("utf-8"))
 
 
 def generate_requester_token(username: str, name: str = "") -> str:
@@ -2724,6 +2784,14 @@ def verify_requester_token(token: str, username: str = "") -> bool:
         return hmac.compare_digest(sig, expected_sig)
     except Exception:
         return False
+
+
+def extract_requester_username(token: str) -> str:
+    """Extract username from HMAC-SHA256 requester token."""
+    if not token or not isinstance(token, str):
+        return ""
+    parts = token.rsplit(".", 2)
+    return parts[0] if len(parts) == 3 else ""
 
 
 def generate_staff_token(username: Optional[str] = None) -> str:
@@ -2850,22 +2918,23 @@ def handle_login_staff(payload):
 
     staff_user = CONFIG.get("STAFF_USERNAME", "admin_staff")
     staff_pass = CONFIG.get("STAFF_PASSWORD", "sdu1234")
-    head_pass = CONFIG.get("HEAD_PASSWORD", staff_pass)
+    head_pass = CONFIG.get("HEAD_PASSWORD") or staff_pass
     is_valid = False
     resolved_role = None
     display_name = username
     matched_user_profile = None
 
     u_lower = username.lower()
-    if u_lower in (staff_user.lower(), "admin_staff", "admin") and password in (staff_pass, "sdu1234"):
+    pw_bytes = password.encode("utf-8")
+    if u_lower in (staff_user.lower(), "admin_staff", "admin") and hmac.compare_digest(pw_bytes, str(staff_pass).encode("utf-8")):
         is_valid = True
         resolved_role = "ADMIN"
         display_name = "ผู้ดูแลระบบคลังพัสดุ (Admin)"
-    elif u_lower in ("staff", "warehouse_staff", "screener") and password in (staff_pass, "sdu1234"):
+    elif u_lower in ("staff", "warehouse_staff", "screener") and hmac.compare_digest(pw_bytes, str(staff_pass).encode("utf-8")):
         is_valid = True
         resolved_role = "STAFF"
         display_name = "เจ้าหน้าที่พัสดุ สวท. (ผู้คัดกรอง)"
-    elif u_lower in ("head", "head_approver", "approver", "director") and password in (head_pass, staff_pass, "sdu1234"):
+    elif u_lower in ("head", "head_approver", "approver", "director") and hmac.compare_digest(pw_bytes, str(head_pass).encode("utf-8")):
         is_valid = True
         resolved_role = "HEAD"
         display_name = "หัวหน้าสำนักงานผู้อำนวยการ สวท. (ผู้อนุมัติ)"
@@ -2981,15 +3050,16 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
 
         forbidden_dirs = {
             "backend", "tests", "scripts", "data", ".venv", "__pycache__",
-            "reports", ".agents", ".bugscope", ".git", ".github", ".pytest_cache"
+            "reports", ".agents", ".bugscope", ".git", ".github", ".pytest_cache",
+            "postgres-data"
         }
         if any(p.lower() in forbidden_dirs for p in parts):
             return False
 
         forbidden_files = {
-            "docker-compose.yml", "schema_postgres.sql", "schema.sql",
+            "docker-compose.yml", "dockerfile", "schema_postgres.sql", "schema.sql",
             "start.bat", ".env", ".env.example",
-            "agents.md", ".cursorrules", "requirements.txt"
+            "agents.md", ".cursorrules", "requirements.txt", "requirements-dev.txt"
         }
         if parts and parts[-1].lower() in forbidden_files:
             return False
@@ -2998,7 +3068,7 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
         try:
             resolved = os.path.realpath(super().translate_path(clean_path))
             real_root = os.path.realpath(PROJECT_ROOT)
-            if not resolved.startswith(real_root):
+            if os.path.commonpath([resolved, real_root]) != real_root:
                 return False
             rel = os.path.relpath(resolved, real_root).replace("\\", "/")
             rel_parts = [rp for rp in rel.split("/") if rp]
@@ -3093,6 +3163,7 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
                 "getRequisitions",
                 "getUsers",
                 "getQuotas",
+                "trackRequisition",
             }
 
             if action in STAFF_ONLY_GET_ACTIONS:
@@ -3206,6 +3277,8 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
 
         action = body.get("action", "")
         payload = body.get("payload", body)
+        if isinstance(payload, dict):
+            payload.pop("_auth_requester_username", None)
 
         STAFF_ACTIONS = {
             "verifyRequisition", "approveRequisition", "completeRequisition", "rejectRequisition",
@@ -3216,12 +3289,16 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
 
         if action == "createRequisition":
             token = self._extract_auth_token(body, payload)
-            if not (verify_requester_token(token) or verify_staff_token(token)) and not is_auth_bypass_enabled():
+            is_staff_tok = verify_staff_token(token)
+            is_req_tok = verify_requester_token(token)
+            if not (is_req_tok or is_staff_tok) and not is_auth_bypass_enabled():
                 return self.send_json({
                     "status": "error",
                     "code": "UNAUTHORIZED",
                     "message": "กรุณาเข้าสู่ระบบก่อนส่งคำขอเบิกพัสดุ",
                 }, status_code=401)
+            if is_req_tok and not is_staff_tok and isinstance(payload, dict):
+                payload["_auth_requester_username"] = extract_requester_username(token)
 
         if action in STAFF_ACTIONS:
             token = self._extract_auth_token(body, payload)
@@ -3249,7 +3326,7 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
                     "code": "FORBIDDEN_ROLE",
                     "message": reason_msg
                 }, status_code=403)
-            if isinstance(payload, dict) and "caller_role" not in payload:
+            if isinstance(payload, dict):
                 payload["caller_role"] = effective_role
 
         try:
@@ -3295,6 +3372,13 @@ class SDUInventoryRequestHandler(SimpleHTTPRequestHandler):
                     "code": "UNKNOWN_ACTION",
                     "message": f'ไม่พบคำสั่ง action: "{action}" ในระบบ',
                 }, status_code=400)
+        except (ValueError, TypeError) as val_err:
+            print(f"[WARN] POST /api action={action} invalid input: {val_err}", flush=True)
+            return self.send_json({
+                "status": "error",
+                "code": "INVALID_INPUT",
+                "message": "รูปแบบข้อมูลหรือตัวเลขไม่ถูกต้อง กรุณาตรวจสอบข้อมูลอีกครั้ง",
+            }, status_code=400)
         except Exception as err:
             db_label = "PostgreSQL 17" if IS_POSTGRES else "MySQL"
             print(f"[ERROR] POST /api action={action}: {err}", flush=True)

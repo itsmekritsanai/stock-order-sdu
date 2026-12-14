@@ -52,6 +52,56 @@
       return getThaiDatetime(dateObj);
     }
 
+    function isSafeSignatureDataUrl(sig) {
+      return typeof sig === 'string' && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(sig.trim());
+    }
+
+    function renderPdfItemsRows(req, mode = 'requester') {
+      return (req.items || []).map((it, idx) => {
+        const safeName = escapeHtml(it.name);
+        const safeBox = escapeHtml(it.unitBox);
+        const safePiece = escapeHtml(it.unitPiece);
+        const qtyBoxes = Number(it.qtyBoxes || 0);
+        const qtyPieces = Number(it.qtyPieces || 0);
+        const totalPieces = Number(it.totalPieces || 0);
+        let noteText = mode === 'staff' ? 'ครบถ้วน' : 'รอคัดกรอง';
+        if (req.status === 'PENDING') noteText = 'รอคัดกรอง';
+        else if (req.status === 'VERIFIED') noteText = 'ผ่านการคัดกรอง';
+        else if (req.status === 'APPROVED') noteText = mode === 'staff' ? 'ครบถ้วน' : 'อนุมัติแล้ว';
+        else if (req.status === 'COMPLETED') noteText = mode === 'staff' ? 'ครบถ้วน' : 'จ่ายพัสดุครบถ้วน';
+        else if (req.status === 'REJECTED') noteText = 'ไม่อนุมัติ';
+
+        if (mode === 'staff') {
+          const reqQty = `${qtyBoxes > 0 ? `${qtyBoxes} ${safeBox} ` : ''}${qtyPieces > 0 ? `${qtyPieces} ${safePiece}` : ''}`;
+          const approvedQty = `${(it.approvedPieces ?? totalPieces).toLocaleString()} ${safePiece}`;
+          return `
+        <tr>
+          <td style="text-align: center;">${idx + 1}</td>
+          <td>${safeName}</td>
+          <td style="text-align: center;">${reqQty}</td>
+          <td style="text-align: center; font-weight: bold; color: #166534;">${approvedQty}</td>
+          <td style="text-align: center;">${noteText}</td>
+        </tr>
+        `;
+        }
+
+        const reqQty = qtyBoxes > 0 && qtyPieces > 0
+          ? `${qtyBoxes} ${safeBox} + ${qtyPieces} ${safePiece} (รวม ${totalPieces.toLocaleString()} ${safePiece})`
+          : (qtyBoxes > 0 ? `${qtyBoxes} ${safeBox} (${totalPieces.toLocaleString()} ${safePiece})` : `${qtyPieces} ${safePiece}`);
+        const approvedQty = it.approvedPieces !== undefined ? `${Number(it.approvedPieces).toLocaleString()} ${safePiece}` : (req.status === 'COMPLETED' ? reqQty : '-');
+        return `
+          <tr>
+            <td style="text-align: center;">${idx + 1}</td>
+            <td><strong>${safeName}</strong></td>
+            <td style="text-align: right;">${reqQty}</td>
+            <td style="text-align: right; font-weight: 600; color: ${req.status === 'COMPLETED' ? '#059669' : '#000'};">${approvedQty}</td>
+            <td style="text-align: center; font-size: 0.85rem; color: #555;">${noteText}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+
     if (typeof Swal === 'undefined') {
       document.write('<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"><\/script>');
     }
@@ -1286,13 +1336,13 @@
   <!-- Footer -->
   <footer style="text-align: center; padding: 2rem 1rem; color: var(--neutral-400); font-size: 0.85rem; border-top: 1px solid var(--neutral-200); margin-top: 3rem; background: white;">
     <div>
-      © 2569 ระบบจัดการวัสดุสำนักงานออนไลน์ มหาวิทยาลัยสวนดุสิต v3.8.4 | ใช้งานเฉพาะภายในสถาบัน
+      © 2569 ระบบจัดการวัสดุสำนักงานออนไลน์ มหาวิทยาลัยสวนดุสิต v3.8.8 | ใช้งานเฉพาะภายในสถาบัน
     </div>
   </footer>
 
   <!-- Scripts -->
   <script>
-    const APP_VERSION = '3.8.4';
+    const APP_VERSION = '3.8.8';
     const MYSQL_API_URL = '/api';
     const AUTH_BYPASS = false;
     const vIcons = {
@@ -1634,10 +1684,6 @@
         headers['X-Staff-Token'] = token;
       }
       return headers;
-    }
-
-    function isSafeSignatureDataUrl(sig) {
-      return typeof sig === 'string' && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(sig.trim());
     }
 
     async function syncFromMySQLAPI() {
@@ -3370,24 +3416,7 @@
       if (approverStampEl) approverStampEl.innerText = isApprovedOrCompleted ? '[ อนุมัติขั้นสุดท้าย ]' : '';
 
       const tbody = document.getElementById('pdfItemsTbody');
-      tbody.innerHTML = req.items.map((item, idx) => {
-        const safeName = escapeHtml(item.name);
-        const safeBox = escapeHtml(item.unitBox);
-        const safePiece = escapeHtml(item.unitPiece);
-        let noteTxt = 'ครบถ้วน';
-        if (req.status === 'REJECTED') noteTxt = 'ไม่อนุมัติ';
-        else if (req.status === 'PENDING') noteTxt = 'รอคัดกรอง';
-        else if (req.status === 'VERIFIED') noteTxt = 'ผ่านการคัดกรอง';
-        return `
-        <tr>
-          <td style="text-align: center;">${idx + 1}</td>
-          <td>${safeName}</td>
-          <td style="text-align: center;">${item.qtyBoxes > 0 ? `${item.qtyBoxes} ${safeBox} ` : ''}${item.qtyPieces > 0 ? `${item.qtyPieces} ${safePiece}` : ''}</td>
-          <td style="text-align: center; font-weight: bold; color: #166534;">${(item.approvedPieces ?? item.totalPieces).toLocaleString()} ${safePiece}</td>
-          <td style="text-align: center;">${noteTxt}</td>
-        </tr>
-        `;
-      }).join('');
+      tbody.innerHTML = renderPdfItemsRows(req, 'staff');
 
       const sigArea = document.getElementById('pdfReceiverSigArea');
       if (sigArea) {
@@ -3493,19 +3522,22 @@
       tbody.innerHTML = displayItems.map((item, idx) => {
         const available = Math.max(0, item.on_hand_pieces - item.reserved_pieces);
         const isLow = available <= item.min_alert;
+        const safeItemName = escapeHtml(item.name);
+        const safeBoxName = escapeHtml(item.unit_box_name);
+        const safePieceName = escapeHtml(item.unit_piece_name);
 
         return `
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
-            <td><strong>${item.name}</strong></td>
-            <td>${item.is_multi_unit ? `1 ${item.unit_box_name} = ${item.pieces_per_box} ${item.unit_piece_name}` : `หน่วยเดี่ยว (${item.unit_piece_name})`}</td>
-            <td>${item.on_hand_pieces.toLocaleString()} ${item.unit_piece_name}</td>
-            <td style="color: var(--primary); font-weight: 500;">${item.reserved_pieces.toLocaleString()} ${item.unit_piece_name}</td>
+            <td><strong>${safeItemName}</strong></td>
+            <td>${item.is_multi_unit ? `1 ${safeBoxName} = ${item.pieces_per_box} ${safePieceName}` : `หน่วยเดี่ยว (${safePieceName})`}</td>
+            <td>${item.on_hand_pieces.toLocaleString()} ${safePieceName}</td>
+            <td style="color: var(--primary); font-weight: 500;">${item.reserved_pieces.toLocaleString()} ${safePieceName}</td>
             <td style="font-weight: 700; color: ${isLow ? 'var(--danger)' : 'var(--accent)'};">
               ${formatStockDisplay(available, item.pieces_per_box, item.unit_box_name, item.unit_piece_name, item.is_multi_unit)}
             </td>
             <td>
-              ${(item.monthly_limit && Number(item.monthly_limit) > 0) ? `<span style="font-weight: 600; color: #b45309;">${Number(item.monthly_limit).toLocaleString()} ${item.unit_piece_name}/ท่าน</span>` : '<span style="color: var(--neutral-400); font-size: 0.85rem;">ไม่จำกัด</span>'}
+              ${(item.monthly_limit && Number(item.monthly_limit) > 0) ? `<span style="font-weight: 600; color: #b45309;">${Number(item.monthly_limit).toLocaleString()} ${safePieceName}/ท่าน</span>` : '<span style="color: var(--neutral-400); font-size: 0.85rem;">ไม่จำกัด</span>'}
             </td>
             <td>
               <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
@@ -3517,7 +3549,7 @@
                         onmouseover="this.style.background='#eff6ff'; this.style.borderColor='#3b82f6'; this.style.color='#1e40af';"
                         onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#cbd5e1'; this.style.color='#334155';"
                         title="คลิกเพื่อปรับเกณฑ์เตือนจำนวนพัสดุ">
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${vIcons.bell} เตือนที่: <strong>${(item.min_alert || 0).toLocaleString()}</strong> ${item.unit_piece_name}</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${vIcons.bell} เตือนที่: <strong>${(item.min_alert || 0).toLocaleString()}</strong> ${safePieceName}</span>
                   <span style="color: #3b82f6; display: inline-flex; align-items: center;">${vIcons.pen}</span>
                 </button>
               </div>
@@ -5329,7 +5361,7 @@
               dept: val.dept,
               phone: val.phone
             };
-            if (val.password) updatedUser.password = val.password;
+            delete updatedUser.password;
             if (apiRes && apiRes.data) {
               Object.assign(updatedUser, apiRes.data, { role: apiRes.data.role || val.role });
             }
@@ -5346,7 +5378,6 @@
             name: val.name,
             username: val.username,
             role: (apiRes && apiRes.data && apiRes.data.role) ? apiRes.data.role : val.role,
-            password: val.password || 'sdu1234',
             position: val.position,
             dept: val.dept,
             phone: val.phone

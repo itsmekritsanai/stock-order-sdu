@@ -1,6 +1,9 @@
 .git
 .venv
 venv
+postgres-data/
+reports/
+.agents/
 __pycache__/
 *.py[cod]
 *$py.class

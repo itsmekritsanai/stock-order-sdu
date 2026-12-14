@@ -215,7 +215,7 @@ class TestThaiFormattersAndHelpers:
         assert THAI_MONTHS[11] == "ธ.ค."
 
     def test_system_version_format(self):
-        assert SYSTEM_VERSION == "3.8.4"
+        assert SYSTEM_VERSION == "3.8.8"
 
 
 class TestPostgresSchemaAndConfiguration:
@@ -1946,6 +1946,338 @@ class TestPhase8ExtendedRequirements:
             assert new_system_name in txt, f"{fname} missing unified system name '{new_system_name}'"
             for old_name in legacy_names:
                 assert old_name not in txt, f"{fname} still contains legacy system name '{old_name}'"
+
+    def test_audit_must_fix_hardening_v386(self):
+        """Regression checks for ponytail-audit Must Fix items 1-11."""
+        import io
+        import json as _json
+        import server
+
+        # #1: init_db.py safely handles dict rows from RealDictCursor
+        with open(os.path.join(PROJECT_ROOT, "backend", "init_db.py"), "r", encoding="utf-8") as f:
+            init_src = f.read()
+        assert 'row["id"]' in init_src and 'row["password"]' in init_src
+
+        # #2: approved_pieces == 0 must deduct/release 0 (never fall back to total_pieces)
+        for fn, req_status in ((server.handle_complete_requisition, "APPROVED"), (server.handle_reject_requisition, "APPROVED")):
+            mock_conn = MagicMock()
+            mock_cur = MagicMock()
+            mock_cur.fetchone.side_effect = [
+                {"id": "REQ-256912-0001", "status": req_status},
+                {"id": 3, "on_hand_pieces": 1000, "reserved_pieces": 200},
+            ]
+            mock_cur.fetchall.return_value = [
+                {"id": 1, "item_id": 3, "total_pieces": 500, "approved_pieces": 0},
+            ]
+            mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+            with patch("server.get_db_connection", return_value=mock_conn):
+                res = fn({"docNo": "REQ-256912-0001", "signature": "sig", "reason": "cancel"})
+                assert res["status"] == "success"
+            inv_updates = [
+                call.args for call in mock_cur.execute.call_args_list
+                if "UPDATE inventory_items" in call.args[0]
+            ]
+            assert len(inv_updates) == 1
+            if fn is server.handle_complete_requisition:
+                assert inv_updates[0][1] == (1000, 200, 3)
+            else:
+                assert inv_updates[0][1] == (200, 3)
+
+        # #3: monthly analytics items_query filters SUM(total_pieces) by matched r.id
+        with open(os.path.join(PROJECT_ROOT, "backend", "server.py"), "r", encoding="utf-8") as f:
+            srv_src = f.read()
+        assert "COALESCE(SUM(CASE WHEN r.id IS NOT NULL THEN ri.total_pieces ELSE 0 END), 0) as total_pieces" in srv_src
+
+        # #4: STAFF cannot escalate to ADMIN/HEAD or edit privileged users via saveUser
+        res_esc = server.handle_save_user({
+            "name": "Evil Staff",
+            "dept": "กลุ่มงานบริการวิชาการ",
+            "username": "evil_staff",
+            "role": "ADMIN",
+            "caller_role": "STAFF",
+        })
+        assert res_esc["status"] == "error" and res_esc["code"] == "FORBIDDEN_ROLE"
+
+        mock_conn_u = MagicMock()
+        mock_cur_u = MagicMock()
+        mock_cur_u.fetchone.side_effect = [None, {"id": 1}, {"id": 2, "name": "จิตราพร", "password": "h", "role": "HEAD"}]
+        mock_conn_u.cursor.return_value.__enter__.return_value = mock_cur_u
+        with patch("server.get_db_connection", return_value=mock_conn_u):
+            res_edit_head = server.handle_save_user({
+                "id": 2,
+                "name": "จิตราพร",
+                "dept": "สำนักงานผู้อำนวยการสำนักส่งเสริมวิชาการและงานทะเบียน",
+                "username": "jittraporn_cha",
+                "role": "REQUESTER",
+                "caller_role": "STAFF",
+            })
+            assert res_edit_head["status"] == "error" and res_edit_head["code"] == "FORBIDDEN_ROLE"
+
+        # #5: Changing STAFF_PASSWORD disables hardcoded 'sdu1234' backdoor
+        with patch.dict(server.CONFIG, {"STAFF_PASSWORD": "StrongProdPassword!99", "HEAD_PASSWORD": "StrongHeadPassword!88"}):
+            assert server.handle_login_staff({"username": "admin_staff", "password": "sdu1234"})["status"] == "error"
+            assert server.handle_login_staff({"username": "head", "password": "sdu1234"})["status"] == "error"
+            assert server.handle_login_staff({"username": "head", "password": "StrongProdPassword!99"})["status"] == "error"
+            assert server.handle_login_staff({"username": "admin_staff", "password": "StrongProdPassword!99"})["status"] == "success"
+            assert server.handle_login_staff({"username": "head", "password": "StrongHeadPassword!88"})["status"] == "success"
+
+        # #6: Seed SQL schemas store PBKDF2 hashes, never plaintext Book1 passwords
+        for sql_file in ("backend/schema_postgres.sql", "backend/schema.sql"):
+            with open(os.path.join(PROJECT_ROOT, sql_file), "r", encoding="utf-8") as f:
+                sql_txt = f.read()
+            assert sql_txt.count("pbkdf2_sha256$") >= 15, f"{sql_file} should hash all 15 seed users"
+            for leaked in ("J08111972", "bowmin/18092545", "Sarika@1978", "S123456"):
+                assert leaked not in sql_txt, f"Plaintext password {leaked} leaked in {sql_file}"
+
+        # #7: createRequisition binds requester & dept to authenticated token owner
+        mock_conn_c = MagicMock()
+        mock_cur_c = MagicMock()
+        mock_cur_c.fetchone.side_effect = [
+            {"name": "สมชัย จารุธนกิจพานิช", "dept": "กลุ่มงานเคาน์เตอร์บริการ"},
+            {"id": 1, "name": "ซองเอกสาร", "is_multi_unit": 0, "on_hand_pieces": 50, "reserved_pieces": 0, "pieces_per_box": 1, "monthly_limit": 0, "unit_piece_name": "ซอง"},
+        ]
+        mock_cur_c.fetchall.return_value = []
+        mock_conn_c.cursor.return_value.__enter__.return_value = mock_cur_c
+        with patch("server.get_db_connection", return_value=mock_conn_c):
+            res_bound = server.handle_create_requisition({
+                "requester": "ชื่อปลอมที่ส่งมา",
+                "dept": "หน่วยงานปลอม",
+                "purpose": "ทดสอบยืนยันตัวตน",
+                "_auth_requester_username": "somchai_jar",
+                "items": [{"itemId": 1, "qtyBoxes": 0, "qtyPieces": 2, "totalPieces": 2}],
+            })
+            assert res_bound["status"] == "success"
+        req_inserts = [
+            call.args for call in mock_cur_c.execute.call_args_list
+            if "INSERT INTO requisitions" in call.args[0]
+        ]
+        assert len(req_inserts) == 1
+        assert req_inserts[0][1][2] == "สมชัย จารุธนกิจพานิช"
+        assert req_inserts[0][1][3] == "กลุ่มงานเคาน์เตอร์บริการ"
+
+        # #8: postgres-data/ and Dockerfile blocked from static HTTP & .dockerignore
+        h_static = server.SDUInventoryRequestHandler.__new__(server.SDUInventoryRequestHandler)
+        assert h_static.is_safe_static_path("/postgres-data/pg_hba.conf") is False
+        assert h_static.is_safe_static_path("/Dockerfile") is False
+        with open(os.path.join(PROJECT_ROOT, ".dockerignore"), "r", encoding="utf-8") as f:
+            di_txt = f.read()
+        assert "postgres-data/" in di_txt
+
+        # #9: trackRequisition requires authentication (401 when unauthenticated)
+        h_track = server.SDUInventoryRequestHandler.__new__(server.SDUInventoryRequestHandler)
+        h_track.path = "/api?action=trackRequisition&docNo=REQ-256910-0001"
+        h_track.command = "GET"
+        h_track.headers = {}
+        h_track.wfile = io.BytesIO()
+        h_track._status = None
+        h_track.send_response = lambda code, msg=None: setattr(h_track, "_status", code)
+        h_track.send_header = lambda k, v: None
+        h_track.end_headers = lambda: None
+        with patch("server.is_auth_bypass_enabled", return_value=False):
+            h_track.do_GET()
+        assert h_track._status == 401
+        assert _json.loads(h_track.wfile.getvalue().decode("utf-8"))["code"] == "UNAUTHORIZED"
+
+        # #10: Bangkok timezone configured in Docker and server helper
+        with open(os.path.join(PROJECT_ROOT, "docker-compose.yml"), "r", encoding="utf-8") as f:
+            dc_txt = f.read()
+        assert dc_txt.count("Asia/Bangkok") >= 2
+        assert server.bangkok_now().tzinfo is None
+
+        # #11: XSS escaping present in generated portals
+        with open(os.path.join(PROJECT_ROOT, "index.html"), "r", encoding="utf-8") as f:
+            idx_txt = f.read()
+        assert "${escapeHtml(u.name)}" in idx_txt
+        assert "renderPdfItemsRows(req, 'requester')" in idx_txt
+        assert "<td><strong>${safeName}</strong></td>" in idx_txt
+        with open(os.path.join(PROJECT_ROOT, "staff.html"), "r", encoding="utf-8") as f:
+            stf_txt = f.read()
+        assert "renderPdfItemsRows(req, 'staff')" in stf_txt
+        assert "<td><strong>${safeItemName}</strong></td>" in stf_txt
+
+    def test_audit_should_fix_hardening_v387(self):
+        """Regression checks for ponytail-audit Should Fix items 12-18."""
+        import io
+        import json as _json
+        import init_db
+        import server
+
+        # #16a: init_database_schema handles RealDictCursor dict rows end-to-end
+        mock_default_conn = MagicMock()
+        mock_default_cur = MagicMock()
+        mock_default_cur.fetchone.return_value = {"?column?": 1}
+        mock_default_conn.cursor.return_value.__enter__.return_value = mock_default_cur
+
+        mock_db_conn = MagicMock()
+        mock_db_cur = MagicMock()
+        mock_db_cur.fetchall.return_value = [{"id": 1, "password": "PlainPassword1"}]
+        mock_db_conn.cursor.return_value.__enter__.return_value = mock_db_cur
+
+        with patch.object(init_db, "IS_POSTGRES", True), \
+             patch.object(init_db, "get_db_connection", side_effect=[mock_default_conn, mock_db_conn]):
+            init_db.init_database_schema()
+        pw_updates = [
+            c.args for c in mock_db_cur.execute.call_args_list
+            if "UPDATE users SET password = %s WHERE id = %s" in c.args[0]
+        ]
+        assert len(pw_updates) == 1
+        assert pw_updates[0][1][0].startswith("pbkdf2_sha256$")
+        assert pw_updates[0][1][1] == 1
+
+        # #12: Renaming a user or department also updates requisitions so monthly quotas stay accurate
+        mock_conn_u = MagicMock()
+        mock_cur_u = MagicMock()
+        mock_cur_u.fetchone.side_effect = [None, {"id": 1}, {"id": 5, "name": "ชื่อเก่า", "password": "pbkdf2_sha256$aa$bb", "role": "REQUESTER"}]
+        mock_conn_u.cursor.return_value.__enter__.return_value = mock_cur_u
+        with patch("server.get_db_connection", return_value=mock_conn_u):
+            res_u = server.handle_save_user({
+                "id": 5,
+                "name": "ชื่อใหม่",
+                "dept": "กลุ่มงานบริการวิชาการ",
+                "username": "user5",
+                "role": "REQUESTER",
+                "caller_role": "ADMIN",
+            })
+            assert res_u["status"] == "success"
+        assert any("UPDATE requisitions SET requester = %s WHERE requester = %s" in c.args[0] for c in mock_cur_u.execute.call_args_list)
+
+        mock_conn_d = MagicMock()
+        mock_cur_d = MagicMock()
+        mock_cur_d.fetchone.side_effect = [{"id": 2, "name": "ฝ่ายเดิม", "full_label": "ฝ่ายเดิม"}, None]
+        mock_conn_d.cursor.return_value.__enter__.return_value = mock_cur_d
+        with patch("server.get_db_connection", return_value=mock_conn_d):
+            res_d = server.handle_update_department({"id": 2, "name": "ฝ่ายใหม่"})
+            assert res_d["status"] == "success"
+        assert any("UPDATE requisitions SET dept = %s WHERE dept = %s OR dept = %s" in c.args[0] for c in mock_cur_d.execute.call_args_list)
+
+        # #13: staff.html does not persist plaintext user passwords into localStorage
+        with open(os.path.join(PROJECT_ROOT, "staff.html"), "r", encoding="utf-8") as f:
+            stf_txt = f.read()
+        assert "updatedUser.password = val.password" not in stf_txt
+        assert "delete updatedUser.password;" in stf_txt
+
+        # #14: Excel export reuses analytics monthRequisitions without a second handle_get_requisitions call
+        analytics_with_reqs = {
+            "status": "success",
+            "data": {
+                "month": "2026-12",
+                "thaiMonth": "ธ.ค. 2569",
+                "monthRequisitions": [{
+                    "id": "REQ-256912-0001",
+                    "date": "14 ธ.ค. 2569 10:00 น.",
+                    "status": "COMPLETED",
+                    "requester": "สมชัย จารุธนกิจพานิช",
+                    "dept": "กลุ่มงานเคาน์เตอร์บริการ",
+                    "items": [{"name": "กระดาษคำตอบ", "totalPieces": 10, "approvedPieces": 10, "unitPiece": "ใบ"}],
+                }],
+            },
+        }
+        with patch("server.handle_get_monthly_analytics", return_value=analytics_with_reqs) as m_ana, \
+             patch("server.handle_get_requisitions") as m_reqs:
+            xb, xname = server.handle_export_monthly_analytics_excel({"month": ["2026-12"]})
+            assert xb.startswith(b"PK") and xname == "SDU_Monthly_Analytics_2026-12.xlsx"
+            m_ana.assert_called_once_with({"month": ["2026-12"]}, include_all_requisitions=True)
+            m_reqs.assert_not_called()
+
+        # #15: Bad numeric input on POST returns HTTP 400 INVALID_INPUT instead of 503 DB_ERROR
+        staff_tok = server.generate_staff_token("admin_staff")
+        raw_bad = _json.dumps({"action": "restockItem", "itemId": "not_a_number", "quantityPieces": 10}).encode("utf-8")
+        h_bad = server.SDUInventoryRequestHandler.__new__(server.SDUInventoryRequestHandler)
+        h_bad.path = "/api"
+        h_bad.command = "POST"
+        h_bad.headers = {"Content-Length": str(len(raw_bad)), "Authorization": f"Bearer {staff_tok}"}
+        h_bad.rfile = io.BytesIO(raw_bad)
+        h_bad.wfile = io.BytesIO()
+        h_bad._status = None
+        h_bad.send_response = lambda code, msg=None: setattr(h_bad, "_status", code)
+        h_bad.send_header = lambda k, v: None
+        h_bad.end_headers = lambda: None
+        h_bad.do_POST()
+        assert h_bad._status == 400
+        assert _json.loads(h_bad.wfile.getvalue().decode("utf-8"))["code"] == "INVALID_INPUT"
+
+        # #17: Dev deps split out of requirements.txt & dead scripts deleted
+        with open(os.path.join(PROJECT_ROOT, "requirements.txt"), "r", encoding="utf-8") as f:
+            req_txt = f.read()
+        assert "pytest" not in req_txt and "psycopg2-binary" in req_txt
+        assert os.path.exists(os.path.join(PROJECT_ROOT, "requirements-dev.txt"))
+        assert not os.path.exists(os.path.join(PROJECT_ROOT, "scripts", "verify_live_security_fixes.py"))
+        assert not os.path.exists(os.path.join(PROJECT_ROOT, "scripts", "migrate_user_passwords.py"))
+        assert "ADMIN_PASSWORD_HASH" not in server.CONFIG
+
+        # #18: Shared JS helpers injected cleanly into both portals with single definition
+        with open(os.path.join(PROJECT_ROOT, "index.html"), "r", encoding="utf-8") as f:
+            idx_txt = f.read()
+        assert idx_txt.count("function renderPdfItemsRows(") == 1
+        assert stf_txt.count("function renderPdfItemsRows(") == 1
+        assert idx_txt.count("function escapeHtml(") == 1
+        assert stf_txt.count("function escapeHtml(") == 1
+
+    @require_db
+    def test_monthly_analytics_sql_excludes_other_months_and_rejected_v387(self):
+        """Real-DB SQL test verifying monthly analytics items_query excludes other months and REJECTED rows."""
+        import server
+        # Month 2020-01 has zero requisitions; totalPieces for every item must be 0
+        res = server.handle_get_monthly_analytics({"month": ["2020-01"]})
+        assert res["status"] == "success"
+        all_items = res["data"]["allItemUsage"]
+        assert len(all_items) > 0
+        assert all(int(it["totalPieces"]) == 0 and int(it["requisitionCount"]) == 0 for it in all_items)
+
+    def test_review_fixes_v388(self):
+        """Regression checks for ponytail-review findings 1-5."""
+        import server
+
+        # #1: Built-in staff requester token succeeds on createRequisition while unknown username is rejected
+        mock_conn = MagicMock()
+        mock_cur = MagicMock()
+        mock_cur.fetchone.side_effect = [
+            None,
+            {"id": 1, "name": "ซองเอกสาร", "is_multi_unit": 0, "on_hand_pieces": 50, "reserved_pieces": 0, "pieces_per_box": 1, "monthly_limit": 0, "unit_piece_name": "ซอง"},
+        ]
+        mock_cur.fetchall.return_value = []
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cur
+        with patch("server.get_db_connection", return_value=mock_conn):
+            res_builtin = server.handle_create_requisition({
+                "requester": "spoof",
+                "dept": "spoof",
+                "purpose": "ทดสอบ SSO built-in",
+                "_auth_requester_username": "admin_staff",
+                "items": [{"itemId": 1, "qtyBoxes": 0, "qtyPieces": 1, "totalPieces": 1}],
+            })
+            assert res_builtin["status"] == "success"
+        req_inserts = [c.args for c in mock_cur.execute.call_args_list if "INSERT INTO requisitions" in c.args[0]]
+        assert len(req_inserts) == 1
+        assert "created_at" in req_inserts[0][0]
+        assert req_inserts[0][1][2] == server.get_role_label("ADMIN")
+
+        mock_conn_unk = MagicMock()
+        mock_cur_unk = MagicMock()
+        mock_cur_unk.fetchone.return_value = None
+        mock_conn_unk.cursor.return_value.__enter__.return_value = mock_cur_unk
+        with patch("server.get_db_connection", return_value=mock_conn_unk):
+            res_unk = server.handle_create_requisition({
+                "purpose": "unknown user",
+                "_auth_requester_username": "ghost_user_xyz",
+                "items": [{"itemId": 1, "qtyBoxes": 0, "qtyPieces": 1, "totalPieces": 1}],
+            })
+            assert res_unk["status"] == "error" and res_unk["code"] == "UNAUTHORIZED"
+
+        # #2: docker-compose enforces Asia/Bangkok on existing Postgres volumes
+        with open(os.path.join(PROJECT_ROOT, "docker-compose.yml"), "r", encoding="utf-8") as f:
+            dc_txt = f.read()
+        assert "timezone=Asia/Bangkok" in dc_txt
+
+        # #3: requirements-dev.txt blocked by static handler
+        h = server.SDUInventoryRequestHandler.__new__(server.SDUInventoryRequestHandler)
+        assert h.is_safe_static_path("/requirements-dev.txt") is False
+
+        # #4: HEAD_PASSWORD env var respected and empty string safely falls back to STAFF_PASSWORD
+        with patch.dict(os.environ, {"HEAD_PASSWORD": "EnvHeadPass!77"}, clear=False):
+            cfg = server.load_env_config()
+            assert cfg["HEAD_PASSWORD"] == "EnvHeadPass!77"
+        with patch.dict(server.CONFIG, {"STAFF_PASSWORD": "StaffPass!1", "HEAD_PASSWORD": ""}):
+            assert server.handle_login_staff({"username": "head", "password": "StaffPass!1"})["status"] == "success"
 
 
 

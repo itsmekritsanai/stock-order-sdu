@@ -48,8 +48,10 @@ def init_database_schema():
                 print(f"[*] กำลังรันสคริปต์ {os.path.basename(SCHEMA_SQL_PATH)}...")
                 cur.execute(sql_script)
                 cur.execute("SELECT id, password FROM users WHERE password IS NOT NULL AND password <> ''")
-                for uid, raw_pw in cur.fetchall():
-                    if not str(raw_pw).startswith("pbkdf2_sha256$"):
+                for row in cur.fetchall():
+                    uid = row["id"] if isinstance(row, dict) else row[0]
+                    raw_pw = row["password"] if isinstance(row, dict) else row[1]
+                    if raw_pw and not str(raw_pw).startswith("pbkdf2_sha256$"):
                         cur.execute("UPDATE users SET password = %s WHERE id = %s", (hash_password(str(raw_pw)), uid))
             conn.commit()
             print("[+] ติดตั้งตารางทั้งหมด นำเข้าข้อมูลตั้งต้น และเข้ารหัสรหัสผ่านสำเร็จ 100%!")

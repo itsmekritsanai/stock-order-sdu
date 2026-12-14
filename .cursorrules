@@ -58,7 +58,12 @@ You are an expert Senior Full-Stack Software Engineer and Enterprise Solutions A
 
 ---
 
-## 5. Verification Checklist Before Delivering Code
+## 5. Minimalist Coding Discipline (Ponytail)
+- Follow the **Ponytail (Lazy Senior Dev Mode)** ruleset defined in `AGENTS.md` and `.agents/skills/ponytail/SKILL.md`: prefer the smallest complete change, reuse existing helpers/patterns and stdlib/platform features, avoid speculative abstractions or unrequested options, mark intentional limits with `shortcut: <limit>, <when to upgrade>`, and never cut validation, security, data integrity, or SDU institutional hard rules.
+
+---
+
+## 6. Verification Checklist Before Delivering Code
 - [ ] No native `alert()`, `confirm()`, or `prompt()` in code.
 - [ ] No emoji in UI elements; SVG vector icons used exclusively.
 - [ ] JavaScript syntax validated with zero errors (`new Function(code)`).

@@ -1,15 +1,12 @@
 import json
 import os
 
-SYSTEM_VERSION = "3.8.4"
+SYSTEM_VERSION = "3.8.8"
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEPT_DOCX_PATH = os.path.join(PROJECT_ROOT, 'data', 'รายนามบุคลากร สวท.docx')
 
-# Read configuration and credentials from .env if available
+# Read configuration from .env if available
 MYSQL_API_URL = "/api"
-DEFAULT_USER_PASSWORD = "password123"
-STAFF_PASSWORD = "sdu1234"
-STAFF_USERNAME = "admin_staff"
 AUTH_BYPASS = False
 
 env_path = os.path.join(PROJECT_ROOT, '.env')
@@ -24,24 +21,12 @@ if os.path.exists(env_path):
             v = v.strip().strip('"').strip("'")
             if k == 'API_BASE_URL':
                 MYSQL_API_URL = v
-            elif k == 'DEFAULT_USER_PASSWORD':
-                DEFAULT_USER_PASSWORD = v
-            elif k == 'STAFF_PASSWORD':
-                STAFF_PASSWORD = v
-            elif k == 'STAFF_USERNAME':
-                STAFF_USERNAME = v
             elif k == 'AUTH_BYPASS':
                 AUTH_BYPASS = v.lower() in ('true', '1', 'yes', 'on')
 
 # Real process/container environment variables override .env file defaults
 if os.environ.get('API_BASE_URL'):
     MYSQL_API_URL = os.environ['API_BASE_URL']
-if os.environ.get('DEFAULT_USER_PASSWORD'):
-    DEFAULT_USER_PASSWORD = os.environ['DEFAULT_USER_PASSWORD']
-if os.environ.get('STAFF_PASSWORD'):
-    STAFF_PASSWORD = os.environ['STAFF_PASSWORD']
-if os.environ.get('STAFF_USERNAME'):
-    STAFF_USERNAME = os.environ['STAFF_USERNAME']
 if 'AUTH_BYPASS' in os.environ and os.environ['AUTH_BYPASS'] != '':
     AUTH_BYPASS = os.environ['AUTH_BYPASS'].strip().lower() in ('true', '1', 'yes', 'on')
 
@@ -799,8 +784,81 @@ initial_requisitions = [
   }
 ]
 
-# Official Vector Emblem for PDF (SVG)
+# Shared pure UI/formatting helpers injected into both portals (Single Source of Truth)
+SHARED_PORTAL_JS_HELPERS = r'''
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
+    function getThaiDatetime(dateObj = new Date()) {
+      const thaiMonths = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+      const day = dateObj.getDate();
+      const month = thaiMonths[dateObj.getMonth()];
+      const thaiYear = dateObj.getFullYear() + 543;
+      const hours = String(dateObj.getHours()).padStart(2, '0');
+      const minutes = String(dateObj.getMinutes()).padStart(2, '0');
+      return `${day} ${month} ${thaiYear} ${hours}:${minutes} น.`;
+    }
+
+    function formatThaiDatetime(dateObj = new Date()) {
+      return getThaiDatetime(dateObj);
+    }
+
+    function isSafeSignatureDataUrl(sig) {
+      return typeof sig === 'string' && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(sig.trim());
+    }
+
+    function renderPdfItemsRows(req, mode = 'requester') {
+      return (req.items || []).map((it, idx) => {
+        const safeName = escapeHtml(it.name);
+        const safeBox = escapeHtml(it.unitBox);
+        const safePiece = escapeHtml(it.unitPiece);
+        const qtyBoxes = Number(it.qtyBoxes || 0);
+        const qtyPieces = Number(it.qtyPieces || 0);
+        const totalPieces = Number(it.totalPieces || 0);
+        let noteText = mode === 'staff' ? 'ครบถ้วน' : 'รอคัดกรอง';
+        if (req.status === 'PENDING') noteText = 'รอคัดกรอง';
+        else if (req.status === 'VERIFIED') noteText = 'ผ่านการคัดกรอง';
+        else if (req.status === 'APPROVED') noteText = mode === 'staff' ? 'ครบถ้วน' : 'อนุมัติแล้ว';
+        else if (req.status === 'COMPLETED') noteText = mode === 'staff' ? 'ครบถ้วน' : 'จ่ายพัสดุครบถ้วน';
+        else if (req.status === 'REJECTED') noteText = 'ไม่อนุมัติ';
+
+        if (mode === 'staff') {
+          const reqQty = `${qtyBoxes > 0 ? `${qtyBoxes} ${safeBox} ` : ''}${qtyPieces > 0 ? `${qtyPieces} ${safePiece}` : ''}`;
+          const approvedQty = `${(it.approvedPieces ?? totalPieces).toLocaleString()} ${safePiece}`;
+          return `
+        <tr>
+          <td style="text-align: center;">${idx + 1}</td>
+          <td>${safeName}</td>
+          <td style="text-align: center;">${reqQty}</td>
+          <td style="text-align: center; font-weight: bold; color: #166534;">${approvedQty}</td>
+          <td style="text-align: center;">${noteText}</td>
+        </tr>
+        `;
+        }
+
+        const reqQty = qtyBoxes > 0 && qtyPieces > 0
+          ? `${qtyBoxes} ${safeBox} + ${qtyPieces} ${safePiece} (รวม ${totalPieces.toLocaleString()} ${safePiece})`
+          : (qtyBoxes > 0 ? `${qtyBoxes} ${safeBox} (${totalPieces.toLocaleString()} ${safePiece})` : `${qtyPieces} ${safePiece}`);
+        const approvedQty = it.approvedPieces !== undefined ? `${Number(it.approvedPieces).toLocaleString()} ${safePiece}` : (req.status === 'COMPLETED' ? reqQty : '-');
+        return `
+          <tr>
+            <td style="text-align: center;">${idx + 1}</td>
+            <td><strong>${safeName}</strong></td>
+            <td style="text-align: right;">${reqQty}</td>
+            <td style="text-align: right; font-weight: 600; color: ${req.status === 'COMPLETED' ? '#059669' : '#000'};">${approvedQty}</td>
+            <td style="text-align: center; font-size: 0.85rem; color: #555;">${noteText}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+'''
 
 # --------------------------------------------------------------------
 # 1. REQUESTER TEMPLATE (index.html)
@@ -834,30 +892,7 @@ requester_template = r'''<!DOCTYPE html>
   <!-- SweetAlert2 (Offline local asset with CDN fallback) -->
   <script src="assets/js/sweetalert2.all.min.js"></script>
   <script>
-
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function getThaiDatetime(dateObj = new Date()) {
-      const thaiMonths = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-      const day = dateObj.getDate();
-      const month = thaiMonths[dateObj.getMonth()];
-      const thaiYear = dateObj.getFullYear() + 543;
-      const hours = String(dateObj.getHours()).padStart(2, '0');
-      const minutes = String(dateObj.getMinutes()).padStart(2, '0');
-      return `${day} ${month} ${thaiYear} ${hours}:${minutes} น.`;
-    }
-
-    function formatThaiDatetime(dateObj = new Date()) {
-      return getThaiDatetime(dateObj);
-    }
+__SHARED_PORTAL_JS_HELPERS__
 
     if (typeof Swal === 'undefined') {
       document.write('<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"><\/script>');
@@ -2086,10 +2121,6 @@ __SEARCHABLE_SELECT_CSS__
       return headers;
     }
 
-    function isSafeSignatureDataUrl(sig) {
-      return typeof sig === 'string' && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(sig.trim());
-    }
-
     async function syncFromMySQLAPI() {
       if (!MYSQL_API_URL || !navigator.onLine) return;
       const isLoggedIn = Boolean(localStorage.getItem('sdu_requester_auth_v1')) || AUTH_BYPASS;
@@ -2334,16 +2365,16 @@ __SEARCHABLE_SELECT_CSS__
 
       deptKeys.forEach(deptName => {
         const isCurrentDept = deptName === selectedDept;
-        html += `<div class="combobox-group-title">${deptName}${isCurrentDept ? ' (กลุ่มงานที่เลือก)' : ''}</div>`;
+        html += `<div class="combobox-group-title">${escapeHtml(deptName)}${isCurrentDept ? ' (กลุ่มงานที่เลือก)' : ''}</div>`;
         groups[deptName].forEach(u => {
           const isSelected = u.name === currentName;
           html += `
             <div class="combobox-item ${isSelected ? 'selected' : ''}"
-                 onclick="selectRequesterUser(${u.id})"
+                 onclick="selectRequesterUser(${Number(u.id) || 0})"
                  style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
               <div style="display: flex; flex-direction: column;">
-                <span style="font-weight: 500; color: var(--neutral-900);">${u.name}</span>
-                <span style="font-size: 0.75rem; color: var(--neutral-500);">${u.position || '-'}</span>
+                <span style="font-weight: 500; color: var(--neutral-900);">${escapeHtml(u.name)}</span>
+                <span style="font-size: 0.75rem; color: var(--neutral-500);">${escapeHtml(u.position || '-')}</span>
               </div>
               ${isSelected ? `<span style="color: var(--primary); font-size: 0.8rem;">${vIcons.check}</span>` : ''}
             </div>
@@ -3294,29 +3325,7 @@ __SEARCHABLE_SELECT_CSS__
       if (approverStampEl) approverStampEl.innerText = isApprovedOrCompleted ? '[ อนุมัติขั้นสุดท้าย ]' : '';
 
       const tbody = document.getElementById('pdfItemsTbody');
-      tbody.innerHTML = (req.items || []).map((it, idx) => {
-        let reqQty = it.qtyBoxes > 0 && it.qtyPieces > 0 ?
-          `${it.qtyBoxes} ${it.unitBox} + ${it.qtyPieces} ${it.unitPiece} (รวม ${it.totalPieces.toLocaleString()} ${it.unitPiece})` :
-          (it.qtyBoxes > 0 ? `${it.qtyBoxes} ${it.unitBox} (${it.totalPieces.toLocaleString()} ${it.unitPiece})` : `${it.qtyPieces} ${it.unitPiece}`);
-        
-        let approvedQty = it.approvedPieces !== undefined ? `${it.approvedPieces.toLocaleString()} ${it.unitPiece}` : (req.status === 'COMPLETED' ? reqQty : '-');
-
-        let noteText = 'รอคัดกรอง';
-        if (req.status === 'VERIFIED') noteText = 'ผ่านการคัดกรอง';
-        else if (req.status === 'APPROVED') noteText = 'อนุมัติแล้ว';
-        else if (req.status === 'COMPLETED') noteText = 'จ่ายพัสดุครบถ้วน';
-        else if (req.status === 'REJECTED') noteText = 'ไม่อนุมัติ';
-
-        return `
-          <tr>
-            <td style="text-align: center;">${idx + 1}</td>
-            <td><strong>${it.name}</strong></td>
-            <td style="text-align: right;">${reqQty}</td>
-            <td style="text-align: right; font-weight: 600; color: ${req.status === 'COMPLETED' ? '#059669' : '#000'};">${approvedQty}</td>
-            <td style="text-align: center; font-size: 0.85rem; color: #555;">${noteText}</td>
-          </tr>
-        `;
-      }).join('');
+      tbody.innerHTML = renderPdfItemsRows(req, 'requester');
 
       const sigBox = document.getElementById('pdfSigOfficerBox');
       const recDateEl = document.getElementById('pdfSigReceiveDate');
@@ -3960,6 +3969,7 @@ requester_html = (
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
+    .replace('__SHARED_PORTAL_JS_HELPERS__', SHARED_PORTAL_JS_HELPERS)
     .replace('__DYNAMIC_MONTH_JS__', DYNAMIC_MONTH_JS)
     .replace('__SEARCHABLE_SELECT_JS__', SEARCHABLE_SELECT_JS)
     .replace('__DEFAULT_ITEMS__', json.dumps(initial_items, ensure_ascii=False))
@@ -4006,30 +4016,7 @@ staff_template = r'''<!DOCTYPE html>
   <!-- SweetAlert2 (Offline local asset with CDN fallback) -->
   <script src="assets/js/sweetalert2.all.min.js"></script>
   <script>
-
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function getThaiDatetime(dateObj = new Date()) {
-      const thaiMonths = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
-      const day = dateObj.getDate();
-      const month = thaiMonths[dateObj.getMonth()];
-      const thaiYear = dateObj.getFullYear() + 543;
-      const hours = String(dateObj.getHours()).padStart(2, '0');
-      const minutes = String(dateObj.getMinutes()).padStart(2, '0');
-      return `${day} ${month} ${thaiYear} ${hours}:${minutes} น.`;
-    }
-
-    function formatThaiDatetime(dateObj = new Date()) {
-      return getThaiDatetime(dateObj);
-    }
+__SHARED_PORTAL_JS_HELPERS__
 
     if (typeof Swal === 'undefined') {
       document.write('<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"><\/script>');
@@ -5317,10 +5304,6 @@ __SEARCHABLE_SELECT_CSS__
         headers['X-Staff-Token'] = token;
       }
       return headers;
-    }
-
-    function isSafeSignatureDataUrl(sig) {
-      return typeof sig === 'string' && /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(sig.trim());
     }
 
     async function syncFromMySQLAPI() {
@@ -7053,24 +7036,7 @@ __SEARCHABLE_SELECT_CSS__
       if (approverStampEl) approverStampEl.innerText = isApprovedOrCompleted ? '[ อนุมัติขั้นสุดท้าย ]' : '';
 
       const tbody = document.getElementById('pdfItemsTbody');
-      tbody.innerHTML = req.items.map((item, idx) => {
-        const safeName = escapeHtml(item.name);
-        const safeBox = escapeHtml(item.unitBox);
-        const safePiece = escapeHtml(item.unitPiece);
-        let noteTxt = 'ครบถ้วน';
-        if (req.status === 'REJECTED') noteTxt = 'ไม่อนุมัติ';
-        else if (req.status === 'PENDING') noteTxt = 'รอคัดกรอง';
-        else if (req.status === 'VERIFIED') noteTxt = 'ผ่านการคัดกรอง';
-        return `
-        <tr>
-          <td style="text-align: center;">${idx + 1}</td>
-          <td>${safeName}</td>
-          <td style="text-align: center;">${item.qtyBoxes > 0 ? `${item.qtyBoxes} ${safeBox} ` : ''}${item.qtyPieces > 0 ? `${item.qtyPieces} ${safePiece}` : ''}</td>
-          <td style="text-align: center; font-weight: bold; color: #166534;">${(item.approvedPieces ?? item.totalPieces).toLocaleString()} ${safePiece}</td>
-          <td style="text-align: center;">${noteTxt}</td>
-        </tr>
-        `;
-      }).join('');
+      tbody.innerHTML = renderPdfItemsRows(req, 'staff');
 
       const sigArea = document.getElementById('pdfReceiverSigArea');
       if (sigArea) {
@@ -7176,19 +7142,22 @@ __SEARCHABLE_SELECT_CSS__
       tbody.innerHTML = displayItems.map((item, idx) => {
         const available = Math.max(0, item.on_hand_pieces - item.reserved_pieces);
         const isLow = available <= item.min_alert;
+        const safeItemName = escapeHtml(item.name);
+        const safeBoxName = escapeHtml(item.unit_box_name);
+        const safePieceName = escapeHtml(item.unit_piece_name);
 
         return `
           <tr>
             <td style="text-align: center;">${idx + 1}</td>
-            <td><strong>${item.name}</strong></td>
-            <td>${item.is_multi_unit ? `1 ${item.unit_box_name} = ${item.pieces_per_box} ${item.unit_piece_name}` : `หน่วยเดี่ยว (${item.unit_piece_name})`}</td>
-            <td>${item.on_hand_pieces.toLocaleString()} ${item.unit_piece_name}</td>
-            <td style="color: var(--primary); font-weight: 500;">${item.reserved_pieces.toLocaleString()} ${item.unit_piece_name}</td>
+            <td><strong>${safeItemName}</strong></td>
+            <td>${item.is_multi_unit ? `1 ${safeBoxName} = ${item.pieces_per_box} ${safePieceName}` : `หน่วยเดี่ยว (${safePieceName})`}</td>
+            <td>${item.on_hand_pieces.toLocaleString()} ${safePieceName}</td>
+            <td style="color: var(--primary); font-weight: 500;">${item.reserved_pieces.toLocaleString()} ${safePieceName}</td>
             <td style="font-weight: 700; color: ${isLow ? 'var(--danger)' : 'var(--accent)'};">
               ${formatStockDisplay(available, item.pieces_per_box, item.unit_box_name, item.unit_piece_name, item.is_multi_unit)}
             </td>
             <td>
-              ${(item.monthly_limit && Number(item.monthly_limit) > 0) ? `<span style="font-weight: 600; color: #b45309;">${Number(item.monthly_limit).toLocaleString()} ${item.unit_piece_name}/ท่าน</span>` : '<span style="color: var(--neutral-400); font-size: 0.85rem;">ไม่จำกัด</span>'}
+              ${(item.monthly_limit && Number(item.monthly_limit) > 0) ? `<span style="font-weight: 600; color: #b45309;">${Number(item.monthly_limit).toLocaleString()} ${safePieceName}/ท่าน</span>` : '<span style="color: var(--neutral-400); font-size: 0.85rem;">ไม่จำกัด</span>'}
             </td>
             <td>
               <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
@@ -7200,7 +7169,7 @@ __SEARCHABLE_SELECT_CSS__
                         onmouseover="this.style.background='#eff6ff'; this.style.borderColor='#3b82f6'; this.style.color='#1e40af';"
                         onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#cbd5e1'; this.style.color='#334155';"
                         title="คลิกเพื่อปรับเกณฑ์เตือนจำนวนพัสดุ">
-                  <span style="display: inline-flex; align-items: center; gap: 4px;">${vIcons.bell} เตือนที่: <strong>${(item.min_alert || 0).toLocaleString()}</strong> ${item.unit_piece_name}</span>
+                  <span style="display: inline-flex; align-items: center; gap: 4px;">${vIcons.bell} เตือนที่: <strong>${(item.min_alert || 0).toLocaleString()}</strong> ${safePieceName}</span>
                   <span style="color: #3b82f6; display: inline-flex; align-items: center;">${vIcons.pen}</span>
                 </button>
               </div>
@@ -9012,7 +8981,7 @@ __SEARCHABLE_SELECT_CSS__
               dept: val.dept,
               phone: val.phone
             };
-            if (val.password) updatedUser.password = val.password;
+            delete updatedUser.password;
             if (apiRes && apiRes.data) {
               Object.assign(updatedUser, apiRes.data, { role: apiRes.data.role || val.role });
             }
@@ -9029,7 +8998,6 @@ __SEARCHABLE_SELECT_CSS__
             name: val.name,
             username: val.username,
             role: (apiRes && apiRes.data && apiRes.data.role) ? apiRes.data.role : val.role,
-            password: val.password || 'sdu1234',
             position: val.position,
             dept: val.dept,
             phone: val.phone
@@ -9726,6 +9694,7 @@ staff_html = (
     .replace('__SYSTEM_VERSION__', SYSTEM_VERSION)
     .replace('__AUTH_BYPASS__', 'true' if AUTH_BYPASS else 'false')
     .replace('__SEARCHABLE_SELECT_CSS__', SEARCHABLE_SELECT_CSS)
+    .replace('__SHARED_PORTAL_JS_HELPERS__', SHARED_PORTAL_JS_HELPERS)
     .replace('__DYNAMIC_MONTH_JS__', DYNAMIC_MONTH_JS)
     .replace('__SEARCHABLE_SELECT_JS__', SEARCHABLE_SELECT_JS)
     .replace('__DEFAULT_ITEMS__', json.dumps(initial_items, ensure_ascii=False))

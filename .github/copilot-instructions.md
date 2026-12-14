@@ -1,5 +1,5 @@
 # GitHub Copilot Instructions (copilot-instructions.md)
-# Project: ระบบจัดการวัสดุสำนักงานออนไลน์ มหาวิทยาลัยสวนดุสิต (v3.8.4)
+# Project: ระบบจัดการวัสดุสำนักงานออนไลน์ มหาวิทยาลัยสวนดุสิต (v3.8.8)
 
 ## Project Summary & Core Mission
 A standalone institutional web application for Suan Dusit University (SDU) backed by a PostgreSQL 17 relational database (`sdu_inventory`, 7 tables) managed via Docker Compose (with MySQL backward compatibility), served by a Python REST API (`backend/server.py` + zero-dependency Excel exporter `backend/excel_export.py`), providing a paperless two-tier supply requisition workflow with two strictly separated portals:
@@ -43,3 +43,6 @@ A standalone institutional web application for Suan Dusit University (SDU) backe
 - Whenever making code changes, bug fixes, or enhancements, increment `SYSTEM_VERSION` following Semantic Versioning (`MAJOR.MINOR.PATCH`).
 - Record every change immediately in `CHANGELOG.md` following Keep a Changelog.
 - Synchronize `SYSTEM_VERSION` across `CHANGELOG.md`, `backend/server.py`, `scripts/generate_separated_portals.py`, `tests/test_stock_logic.py`, and UI footers (`portal.html`, `index.html`, `staff.html`).
+
+### 6. Minimalist Coding Discipline (Ponytail)
+- Follow the **Ponytail (Lazy Senior Dev Mode)** ruleset in `AGENTS.md` and `.agents/skills/ponytail/SKILL.md`: write the smallest complete change, reuse existing repo helpers and standard library features, avoid speculative abstractions/config, mark deliberate limits with `shortcut: <limit>, <when to upgrade>`, and never cut trust-boundary validation, security, data integrity, or SDU institutional guardrails.
